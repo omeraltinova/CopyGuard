@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+*.log
 
 # Local app data
 .kopya-tespit/
@@ -20,6 +21,8 @@ node_modules/
 .next/
 out/
 backend/static/
+.tsbuildinfo
+.turbo
 
 # Environment
 .env

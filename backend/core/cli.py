@@ -31,7 +31,7 @@ def analyze_folder(folder_path: str | Path, k: int = 5) -> dict[str, object]:
         for document in documents
     }
     document_map = {document.id: document for document in documents}
-    candidates = find_candidate_pairs(signatures)
+    candidates = find_candidate_pairs(signatures, lsh_threshold=0.2, pair_threshold=0.2)
 
     pairs = []
     for candidate in candidates:

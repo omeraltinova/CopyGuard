@@ -263,9 +263,13 @@ export default function Home() {
             <IconBtn onClick={() => void refreshCourses()} title="Yenile">
               <RefreshCw className="h-4 w-4" />
             </IconBtn>
-            <a className="bg-ink px-3 py-1.5 text-[11px] font-medium text-paper transition hover:bg-ink/80 dark:bg-text-primary-dark dark:text-surface-dark dark:hover:opacity-80" href="/api/health">
+            <button className="rounded bg-ink px-3 py-1.5 text-[11px] font-medium text-paper transition hover:bg-ink/80 dark:bg-text-primary-dark dark:text-surface-dark dark:hover:opacity-80"
+              onClick={async () => {
+                try { const r = await apiGet<{ok:boolean}>('/api/health'); setMessage(r.ok ? 'Health: OK' : 'Health: FAIL'); }
+                catch { setError('Health: baglanti yok'); }
+              }}>
               Health
-            </a>
+            </button>
           </div>
         </div>
       </nav>

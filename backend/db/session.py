@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+
+from backend.config import DEFAULT_SETTINGS, AppConfig, get_config
+from backend.db.models import Base, Setting
+
+_engine: AsyncEngine | None = None
+_session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+def get_engine(config: AppConfig | None = None) -> AsyncEngine:
+    global _engine
+    if config is not None:
+        return create_async_engine(config.database_url, echo=False)
+    if _engine is None:
+        _engine = create_async_engine(get_config().database_url, echo=False)
+    return _engine
+
+
+def get_session_factory(config: AppConfig | None = None) -> async_sessionmaker[AsyncSession]:
+    global _session_factory
+    if config is not None:
+        return async_sessionmaker(get_engine(config), expire_on_commit=False)
+    if _session_factory is None:
+        _session_factory = async_sessionmaker(get_engine(), expire_on_commit=False)
+    return _session_factory
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    async with get_session_factory()() as session:
+        yield session
+
+
+async def init_database(config: AppConfig | None = None) -> None:
+    app_config = config or get_config()
+    app_config.ensure_config_file()
+    engine = get_engine(app_config if config is not None else None)
+
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    session_factory = get_session_factory(app_config if config is not None else None)
+    async with session_factory() as session:
+        await seed_default_settings(session)
+
+    if config is not None:
+        await engine.dispose()
+
+
+async def seed_default_settings(session: AsyncSession) -> None:
+    for key, value in DEFAULT_SETTINGS.items():
+        existing = await session.scalar(select(Setting).where(Setting.key == key))
+        if existing is None:
+            session.add(Setting(key=key, value=json.dumps(value, ensure_ascii=False)))
+    await session.commit()

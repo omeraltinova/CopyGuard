@@ -4,17 +4,24 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.pyre/
 .coverage
+coverage.xml
 htmlcov/
 *.log
+pip-wheel-metadata/
+*.egg-info/
+build/
+dist/
 
 # Local app data
-.kopya-tespit/
+/.kopya-tespit/
 *.db
 *.sqlite
 *.sqlite3
-uploads/
-models/
+/uploads/
+/models/
 
 # Frontend
 node_modules/
@@ -23,6 +30,10 @@ out/
 backend/static/
 .tsbuildinfo
 .turbo
+.vercel/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
 # Environment
 .env

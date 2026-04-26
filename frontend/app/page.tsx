@@ -36,8 +36,8 @@ type Pair = {
 type PairDetail = Pair & { submission_a_text: string; submission_b_text: string };
 
 type AppSettings = {
-  llm:     { model: string; api_key: string | null; api_base: string | null; max_tokens: number; temperature: number };
-  embedding:{ mode: string; local_model: string; api_model: string; api_key: string | null };
+  llm:     { provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing'; api_base: string | null; max_tokens: number; temperature: number };
+  embedding:{ mode: string; local_model: string };
   thresholds:{ minhash_jaccard: number; embedding_cosine: number; llm_trigger_minhash: number; llm_trigger_embedding: number };
 };
 
@@ -190,14 +190,18 @@ export default function Home() {
     await runAction(async () => {
       await apiJson(`/api/assignments/${selectedAssignmentId}/analyze`,'POST');
       setMessage('Analiz başlatıldı.');
-      for (let i=0;i<30;i++) {
+      let finalStatus = 'analyzing';
+      for (let i=0;i<60;i++) {
         const s = await apiGet<{status:string;progress:number}>(`/api/assignments/${selectedAssignmentId}/status`);
         setAssignment(cur => cur ? {...cur, status:s.status, progress:s.progress} : cur);
+        finalStatus = s.status;
         if (s.status==='completed'||s.status==='failed') break;
         await new Promise(r=>setTimeout(r,800));
       }
       await refreshAssignment(selectedAssignmentId); await refreshPairs(selectedAssignmentId); await refreshSelCourse();
-      setMessage('Analiz tamamlandı.');
+      if (finalStatus==='failed') throw new Error('Analiz başarısız oldu.');
+      if (finalStatus==='completed') setMessage('Analiz tamamlandı.');
+      else setMessage('Analiz hâlâ devam ediyor; sayfayı açık tutmaya gerek yok.');
     });
   }
   async function openPair(pid: string) {
@@ -505,7 +509,6 @@ export default function Home() {
 function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) {
   const [settings, setSettings]     = useState<AppSettings | null>(null);
   const [draft, setDraft]           = useState<AppSettings | null>(null);
-  const [showKey, setShowKey]       = useState(false);
   const [busy, setBusy]             = useState(false);
   const [msg, setMsg]               = useState('');
   const overlay = useRef<HTMLDivElement>(null);
@@ -559,21 +562,22 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
 
           {/* LLM */}
           <fieldset>
-            <legend className={sectionCls}>LLM Sağlayıcı</legend>
+            <legend className={sectionCls}>LLM Sağlayıcı (OpenRouter)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
                 <span className={labelCls}>Model</span>
-                <input className={inputCls} value={draft?.llm.model??''} onChange={e=>update('llm','model',e.target.value)} placeholder="openrouter/anthropic/claude-3.5-haiku" />
+                <input className={inputCls} value={draft?.llm.model??''} onChange={e=>update('llm','model',e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+              </label>
+              <label className="block">
+                <span className={labelCls}>API Base</span>
+                <input className={inputCls} value={draft?.llm.api_base??''} onChange={e=>update('llm','api_base',e.target.value||null)} placeholder="https://openrouter.ai/api/v1" />
               </label>
               <label className="block">
                 <span className={labelCls}>API Key</span>
-                <div className="flex gap-1.5">
-                  <input className={inputCls} type={showKey?'text':'password'} value={(()=>{
-                    if (!draft?.llm.api_key) return '';
-                    if (settings?.llm.api_key?.startsWith('****')||settings?.llm.api_key?.endsWith('...')) return '';
-                    return draft.llm.api_key;
-                  })()} placeholder="sk-..." onChange={e=>update('llm','api_key',e.target.value||null)} />
-                  <button className="rounded border border-ink/15 px-2.5 text-[10px] transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/5" onClick={()=>setShowKey(v=>!v)}>{showKey?'Gizle':'Göster'}</button>
+                <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source==='env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
+                  {settings?.llm.api_key_source==='env'
+                    ? '.env / ortam degiskeninden okunuyor.'
+                    : 'Eksik: .env dosyasina KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
                 </div>
               </label>
               <div className="flex gap-2">
@@ -591,23 +595,15 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
 
           {/* Embedding */}
           <fieldset>
-            <legend className={sectionCls}>Embedding</legend>
+            <legend className={sectionCls}>Embedding (Yerel)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
-                <span className={labelCls}>Mod</span>
-                <select className={inputCls} value={draft?.embedding.mode??'local'} onChange={e=>update('embedding','mode',e.target.value)}>
-                  <option value="local">Yerel (sentence-transformers)</option>
-                  <option value="api">API (LiteLLM)</option>
-                </select>
-              </label>
-              <label className="block">
                 <span className={labelCls}>Yerel Model</span>
-                <input className={inputCls} value={draft?.embedding.local_model??''} onChange={e=>update('embedding','local_model',e.target.value)} />
+                <input className={inputCls} value={draft?.embedding.local_model??''} onChange={e=>update('embedding','local_model',e.target.value)} placeholder="intfloat/multilingual-e5-large" />
               </label>
-              <label className="block">
-                <span className={labelCls}>API Model</span>
-                <input className={inputCls} value={draft?.embedding.api_model??''} onChange={e=>update('embedding','api_model',e.target.value)} />
-              </label>
+              <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+                Embedding her zaman yerel olarak <code>sentence-transformers</code> ile uretilir. Model ilk calistirmada ~2 GB indirilir, sonra cihazda cache'lenir.
+              </p>
             </div>
           </fieldset>
 

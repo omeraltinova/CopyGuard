@@ -39,12 +39,17 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 async def init_database(config: AppConfig | None = None) -> None:
     app_config = config or get_config()
     app_config.ensure_config_file()
-    engine = get_engine(app_config if config is not None else None)
+
+    if config is not None:
+        engine = create_async_engine(app_config.database_url, echo=False)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    else:
+        engine = get_engine()
+        session_factory = get_session_factory()
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
-    session_factory = get_session_factory(app_config if config is not None else None)
     async with session_factory() as session:
         await seed_default_settings(session)
 
@@ -57,4 +62,29 @@ async def seed_default_settings(session: AsyncSession) -> None:
         existing = await session.scalar(select(Setting).where(Setting.key == key))
         if existing is None:
             session.add(Setting(key=key, value=json.dumps(value, ensure_ascii=False)))
+        else:
+            existing.value = json.dumps(
+                _normalize_setting_value(key, json.loads(existing.value)),
+                ensure_ascii=False,
+            )
     await session.commit()
+
+
+def _normalize_setting_value(key: str, current: dict) -> dict:
+    value = {**DEFAULT_SETTINGS[key], **current}
+
+    if key == "llm":
+        model = value.get("model")
+        if isinstance(model, str) and model.startswith("openrouter/"):
+            value["model"] = model.removeprefix("openrouter/")
+        value["provider"] = "openrouter"
+        value["api_base"] = value.get("api_base") or DEFAULT_SETTINGS["llm"]["api_base"]
+        value["api_key"] = None
+
+    if key == "embedding":
+        value = {
+            "mode": "local",
+            "local_model": value.get("local_model") or DEFAULT_SETTINGS["embedding"]["local_model"],
+        }
+
+    return value

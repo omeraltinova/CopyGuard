@@ -12,7 +12,11 @@ npm --prefix frontend install
 # 2. Frontend'i build et
 npm --prefix frontend run build
 
-# 3. Calistir
+# 3. LLM kullanacaksan .env dosyasini olustur
+Copy-Item .env.example .env
+# .env icinde KOPYA_TESPIT_OPENROUTER_API_KEY degerini kendi key'inle degistir
+
+# 4. Calistir
 uv run python -m backend.main
 ```
 
@@ -37,27 +41,53 @@ Tarayicidan ac: **http://127.0.0.1:8000**
 | **Analiz Pipeline** | Pipeline | Calisiyor | MinHash + LSH aday cift bulma, `similarity_pairs` tablosuna yazma |
 | **Status Polling** | API | Calisiyor | `/api/assignments/{id}/status` progress takibi |
 | **Web UI** | Frontend | Calisiyor | Dashboard, sidebar, upload, compare, koyu tema, settings modal |
-| **Embedding Layer** | AI | **Henuz yok** | sentence-transformers ile `backend/ai/` altinda planlandi |
-| **LLM Judge** | AI | **Henuz yok** | LiteLLM ile yapilandirilmis JSON cikti, prompt'lar hazir |
-| **Eval / Benchmark** | Eval | **Henuz yok** | Sentetik veri, precision/recall/F1, ablation testleri |
+| **Embedding Layer** | AI | Calisiyor | Yerel sentence-transformers, cumle embedding'i, cosine similarity |
+| **LLM Judge** | AI | Calisiyor | OpenRouter (httpx) uzerinden JSON cikti; API key yoksa atlanir |
+| **Eval / Benchmark** | Eval | Calisiyor | Ornek veri seti uzerinde precision/recall/F1 |
 | **OCR / Taranmis PDF** | - | **Kapsam disi** | Gelecek versiyon hedefi |
 
 ---
 
 ## Ornek Odev Dosyalari
 
-Proje koku altinda `ornek-odevler/` klasorunde test icin 3 adet `.docx` dosyasi bulunur:
+Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 adet `.docx` dosyasi bulunur. `generate_samples.py` calistirilarak yeniden uretilebilir.
 
-| Dosya | Ogrenci | Konu | Kopya? |
-|-------|---------|------|--------|
-| `yapay_zeka_original.docx` | Ahmet Yilmaz | Yapay Zeka ve Guncel Uygulamalari | Orijinal |
-| `yapay_zeka_kopya.docx` | Mehmet Demir | Yapay Zeka ve Modern Kullanim Alanlari | **Evet** (paraphrase + direkt kopya) |
-| `veri_yapilari.docx` | Ayse Kaya | Veri Yapilari ve Algoritma Analizi | Hayir (farkli konu) |
+### Yapay Zeka konusu
 
-MinHash skorlari:
-- Original ↔ Kopya: **~0.23** (esik > 0.20, tespit edilir)
-- Original ↔ Veri Yapilari: **0.00** (tespit edilmez)
-- Kopya ↔ Veri Yapilari: **0.00** (tespit edilmez)
+| Dosya | Ogrenci | Tip |
+|-------|---------|-----|
+| `yapay_zeka_original.docx` | Ahmet Yilmaz | **Orijinal** |
+| `yapay_zeka_kopya.docx` | Mehmet Demir | Kelime degisikligi ile kopya |
+| `yapay_zeka_paraphrase.docx` | Elif Arslan | Anlam ayni, kelimeler tamamen farkli (paraphrase) |
+| `yapay_zeka_kismi.docx` | Can Yildiz | Kismi kopya (2 paragraf birebir, geri kalan ozgun) |
+
+### Iklim Degisikligi konusu
+
+| Dosya | Ogrenci | Tip |
+|-------|---------|-----|
+| `iklim_degisikligi_original.docx` | Zeynep Sahin | **Orijinal** |
+| `iklim_degisikligi_kopya.docx` | Cem Aksoy | Yuksek benzerlik, kelime swap'leri |
+| `iklim_degisikligi_ortak_kaynak.docx` | Pinar Demir | Ayni IPCC/Paris referanslari, tamamen bagimsiz dil |
+
+### Negatif kontrol / akraba konular
+
+| Dosya | Ogrenci | Tip |
+|-------|---------|-----|
+| `veri_yapilari.docx` | Ayse Kaya | Tamamen alakasiz konu |
+| `algoritma_bagimsiz.docx` | Mert Yildirim | Veri yapilari ile akraba ama bagimsiz yazim |
+
+### Beklenen MinHash Jaccard skorlari
+
+| Cift | Jaccard | Yorum |
+|------|---------|-------|
+| iklim_original ↔ iklim_kopya | ~0.62 | Birebir paragraf var, kolay tespit |
+| yapay_zeka_original ↔ yapay_zeka_kopya | ~0.25 | Kelime swap'li kopya, tespit edilir |
+| yapay_zeka_original ↔ yapay_zeka_kismi | ~0.16 | Kismi kopya, esik altinda → embedding/LLM gerekir |
+| yapay_zeka_paraphrase ile her sey | ~0.00 | Paraphrase MinHash'ten kacar (LLM/embedding katmani gerekecek) |
+| iklim_ortak_kaynak ↔ iklim_original | ~0.00 | Ortak kaynak ama bagimsiz dil (LLM yargi gerekir) |
+| algoritma ↔ veri_yapilari | ~0.00 | Akraba konular, bagimsiz yazim |
+
+Bu daginim, MinHash katmaninin gucunu ve sinirlarini ayni anda gosterir; sonradan eklenecek embedding ve LLM katmanlari ozellikle paraphrase ve ortak kaynak ciftlerini yakalamak icin tasarlanmistir.
 
 **CLI ile test:**
 ```powershell
@@ -91,40 +121,46 @@ Bu katman tamamen yerel calisir, API anahtari veya internet gerektirmez.
 - Sonuclari `similarity_pairs` tablosuna yazar (50 pasaja kadar)
 - Progress takibi: 0 → 1
 
-### 3. Embedding Layer (Katman 3 — Henuz bagli degil)
+### 3. Embedding Layer (Katman 3)
 
 **Calismasi icin gerekenler:**
 1. `uv sync` (sentence-transformers zaten pyproject.toml'da)
 2. Ilk calistirmada ~2 GB model indirir (`intfloat/multilingual-e5-large`)
 3. Model `~/.kopya-tespit/models/` altinda cache'lenir
 
-Bu katmanin kod altyapisi (`backend/ai/`) bos. Planlanan:
-- Cumle segmentasyonu (Turkce regex)
-- `sentence-transformers` ile embedding vektoru uretimi
-- N×M cosine similarity matrisi
+Bu katman pipeline'a baglidir:
+- Cumle segmentasyonu (`backend/ai/embeddings.py`)
+- `sentence-transformers` ile yerel embedding vektoru uretimi
+- N×M cosine similarity matrisi (`backend/ai/semantic_match.py`)
 - `embedding_chunks` tablosuna numpy vektorleri yazma
-- Pipeline'a `orchestrator.py` icine entegre etme
+- Semantik eslesen pasajlari `kind: "semantic"` olarak UI'a gonderme
 
-### 4. LLM Judge (Katman 4 — Henuz bagli degil)
+### 4. LLM Judge (Katman 4)
 
 **Calismasi icin gerekenler:**
-1. Bir LLM saglayicisinda API key (OpenRouter, OpenAI, Anthropic, Ollama...)
-2. Settings panelinden model ve API key girilmesi
-3. LiteLLM'in provider abstraction kullanmasi (tek arayuz, 100+ saglayici)
+1. [OpenRouter](https://openrouter.ai/) uzerinden bir API key (sk-or-v1-...)
+2. Proje kokundeki `.env` dosyasina `KOPYA_TESPIT_OPENROUTER_API_KEY=...` yazilmasi
+3. Ag baglantisi (OpenRouter, OpenAI uyumlu chat-completions API saglar)
 
-Planlanan:
-- `backend/ai/llm_judge.py` — LiteLLM ile yapilandirilmis JSON cikti
-- `backend/ai/prompts.py` — Turkce prompt sablonlari
+Uygulanan:
+- `backend/ai/llm_client.py` — OpenRouter chat-completions client (httpx)
+- `backend/ai/llm_judge.py` — JSON parse/validasyon ve kategori map'i
+- `backend/ai/prompts.py` — Turkce prompt sablonlari, JSON sema
 - Her supheli cift icin tek cagri: MinHash + embedding skorlariyla birlikte
 - Kategori: `kelime_kopya` / `paraphrase` / `ortak_kaynak` / `rastlanti`
 - Anonimlestirme: prompt'a ogrenci adi/numarasi gonderilmez
+- API key yoksa LLM adimi atlanir; MinHash/embedding sonuclari yine kaydedilir
+
+> API key koda veya veritabanina yazilmaz. `.env` dosyasi `.gitignore` icindedir; repo'ya sadece `.env.example` girer.
+
+> Embedding ve LLM bu projede ayri tutulur. OpenRouter embedding sunmaz; bu yuzden vektor uretimi her zaman yerel `sentence-transformers` ile yapilir, sadece LLM yargi cagrilari OpenRouter'a gider.
 
 ### 5. Veritabani ve Veri Yolu
 
 ```
 ~/.kopya-tespit/
 ├── app.db          # SQLite veritabani (6 tablo)
-├── config.json     # API key, threshold ayarlari (default olusturulur)
+├── config.json     # Model, threshold ve UI ayarlari (API key icermez)
 ├── uploads/        # Yuklenen dosyalar
 │   └── {assignment_id}/
 │       └── {submission_id}_{dosya_adi}
@@ -155,8 +191,8 @@ Planlanan:
 ### Ayarlar
 
 Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
-- **LLM Saglayici:** Model adi, API key, max token, temperature
-- **Embedding:** Yerel / API modu, model secimi
+- **LLM Saglayici (OpenRouter):** Model adi, API base, env key durumu, max token, temperature
+- **Embedding:** Yerel `sentence-transformers` modeli
 - **Esik Degerleri:** 4 adet threshold slider'i (MinHash, Embedding, LLM tetikleme)
 
 ---
@@ -184,15 +220,15 @@ Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
 | PATCH | `/api/pairs/{id}` | reviewed/flagged guncelle |
 | GET | `/api/settings` | Ayarlari oku (key'ler maskeli) |
 | PUT | `/api/settings` | Ayarlari guncelle |
-| POST | `/api/settings/test-llm` | LLM test cagrisi (stub) |
-| POST | `/api/settings/test-embedding` | Embedding test cagrisi (stub) |
+| POST | `/api/settings/test-llm` | OpenRouter baglanti testi |
+| POST | `/api/settings/test-embedding` | Yerel embedding modeli testi |
 
 ---
 
 ## Gelistirme
 
 ```powershell
-# Test (16 passed)
+# Test
 uv run pytest
 
 # Lint
@@ -207,19 +243,26 @@ npm --prefix frontend run dev        # port 3000
 uv run python -m backend.main --dev   # port 8000
 ```
 
+## Eval / Benchmark
+
+```powershell
+uv run python -m backend.eval.benchmark
+uv run python -m backend.eval.benchmark --json
+uv run python -m backend.eval.benchmark --threshold 0.15
+```
+
+Benchmark, `ornek-odevler/` veri setindeki ground truth ciftleri ile MinHash tahminlerini karsilastirir. Embedding ve LLM katmanlari uygulamada calisir; benchmark iskeleti ileride ablation tablosu icin genisletilebilir.
+
 ## Bilinen Sinirlar
 
 - **Direkt kopya / cok yakin kopya:** MinHash ile iyi tespit edilir
-- **Paraphrase:** Embedding katmani baglaninca calisacak
-- **LLM degerlendirmesi:** LLM judge baglaninca calisacak
+- **Paraphrase:** Embedding/LLM ile aday olarak yakalanir; ilk calistirmada model indirir
+- **LLM degerlendirmesi:** OpenRouter API key girilirse calisir, aksi halde atlanir
 - **Taranmis PDF/OCR:** Desteklenmez
-- **Eval/Benchmark:** Henuz kodlanmadi
 
 ## Sonraki Adimlar
 
-1. `backend/ai/embeddings.py` — sentence-transformers ile embedding uretimi
-2. `backend/ai/llm_judge.py` — LiteLLM entegrasyonu
-3. Pipeline'a embedding + LLM katmanlarini baglama
-4. Settings UI'da test butonlari
-5. Eval/benchmark modulu
-6. Compare view'da passage navigasyonu
+1. Daha genis ground truth veri seti ile eval kapsamını buyutme
+2. Embedding/LLM ablation sonuclarini benchmark raporuna ekleme
+3. Compare view'da passage navigasyonu
+4. OCR destegi

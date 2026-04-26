@@ -53,9 +53,14 @@ if ASSETS_DIR.exists():
 
 @app.get("/{path:path}", response_model=None)
 async def serve_frontend(path: str) -> FileResponse | dict[str, str]:
-    requested_file = STATIC_DIR / path
-    if path and requested_file.is_file():
-        return FileResponse(requested_file)
+    if path:
+        try:
+            requested_file = (STATIC_DIR / path).resolve(strict=False)
+            requested_file.relative_to(STATIC_DIR.resolve())
+        except ValueError:
+            requested_file = None
+        if requested_file is not None and requested_file.is_file():
+            return FileResponse(requested_file)
     if INDEX_FILE.exists():
         return FileResponse(INDEX_FILE)
     return {

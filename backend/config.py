@@ -9,17 +9,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "llm": {
-        "model": "openrouter/anthropic/claude-3.5-haiku",
+        "provider": "openrouter",
+        "model": "anthropic/claude-3.5-haiku",
         "api_key": None,
-        "api_base": None,
+        "api_base": "https://openrouter.ai/api/v1",
         "max_tokens": 1000,
         "temperature": 0.0,
     },
     "embedding": {
         "mode": "local",
         "local_model": "intfloat/multilingual-e5-large",
-        "api_model": "openai/text-embedding-3-small",
-        "api_key": None,
     },
     "thresholds": {
         "minhash_jaccard": 0.3,
@@ -31,9 +30,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 
 class AppConfig(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="KOPYA_TESPIT_")
+    model_config = SettingsConfigDict(env_prefix="KOPYA_TESPIT_", env_file=".env", extra="ignore")
 
     app_dir: Path = Path.home() / ".kopya-tespit"
+    openrouter_api_key: str | None = None
 
     @property
     def database_path(self) -> Path:

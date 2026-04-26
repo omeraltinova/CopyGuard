@@ -28,7 +28,7 @@
 Üç temel ilke:
 
 1. **Local-first:** Öğrenci ödevleri kullanıcının makinesinden dışarı çıkmaz. Sadece **anonimleştirilmiş metin parçaları** (öğrenci adı/numarası olmadan) AI sağlayıcılarına gider, o da hoca onayıyla. Bu KVKK uyumu ve etik açıdan belirleyici.
-2. **Provider-agnostic AI:** Hoca OpenRouter, OpenAI, Anthropic veya yerel Ollama'yı seçebilir. Tek satır config değişikliği. Bu **LiteLLM** ile sağlanır.
+2. **OpenRouter üzerinden LLM:** OpenRouter, tek API key ile 100+ modeli OpenAI uyumlu chat-completions arayüzünden sunar. Hoca settings'ten model adını değiştirerek (örn. `anthropic/claude-3.5-haiku`, `openai/gpt-4o-mini`, `google/gemini-flash-1.5`) sağlayıcı değiştirebilir. Embedding ise her zaman yerel (`sentence-transformers`) kalır; OpenRouter embedding sunmaz.
 3. **Tek process, tek port:** Frontend Next.js olarak build edilir, FastAPI tarafından static dosya olarak servis edilir. Kullanıcı `python -m backend.main` çalıştırır, tarayıcısında `localhost:8000` açılır. Ayrı dev server, CORS, port çatışması yok.
 
 ---
@@ -46,7 +46,7 @@
 | MinHash/LSH | **datasketch** | 1.6+ | Olgun kütüphane; sıfırdan yazmak gereksiz |
 | Doküman parse | python-docx + **pymupdf** | latest | docx için python-docx, PDF için pymupdf (hızlı) |
 | Embedding (yerel) | **sentence-transformers** | 3.x | HuggingFace modelleri için standart |
-| LLM/Embedding API | **LiteLLM** | 1.50+ | Provider abstraction; tek arayüzle 100+ sağlayıcı |
+| LLM API | **OpenRouter** (httpx ile çağrı) | n/a | OpenAI uyumlu chat-completions; tek key ile 100+ model |
 | Frontend | **Next.js** | 14+ (App Router) | Static export desteği; SPA olarak çalışır |
 | Styling | **Tailwind CSS** | 3.x | Utility-first, hızlı prototipleme |
 | UI components | **shadcn/ui** | latest | Erişilebilir, kopyalanan component'ler (vendor lock-in yok) |
@@ -96,10 +96,10 @@ kopya-tespit/                    # proje kökü (ad değişebilir)
 │   │   └── cli.py               # standalone CLI: bir klasördeki dosyaları analiz et
 │   ├── ai/                      # Katman 2 ve 3
 │   │   ├── __init__.py
-│   │   ├── client.py            # LiteLLM yapılandırması (settings'ten okur)
-│   │   ├── embeddings.py        # cümle embedding'i (yerel sentence-transformers VEYA API)
+│   │   ├── llm_client.py        # OpenRouter chat-completions (httpx, settings'ten okur)
+│   │   ├── embeddings.py        # cümle embedding'i (yerel sentence-transformers)
 │   │   ├── semantic_match.py    # cümle çiftleri için cosine similarity
-│   │   ├── llm_judge.py         # LiteLLM ile yapılandırılmış JSON çıktı
+│   │   ├── llm_judge.py         # OpenRouter ile yapılandırılmış JSON çıktı
 │   │   └── prompts.py           # prompt template'leri (Türkçe)
 │   ├── pipeline/
 │   │   ├── __init__.py
@@ -157,7 +157,7 @@ kopya-tespit/                    # proje kökü (ad değişebilir)
 **Kullanıcı verisi yolu (kod dışında):**
 ```
 ~/.kopya-tespit/
-├── config.json                  # API keys, threshold ayarları
+├── config.json                  # model, threshold ve UI ayarları; API key içermez
 ├── app.db                       # SQLite veritabanı
 ├── uploads/
 │   └── {assignment_id}/
@@ -320,7 +320,7 @@ Adımlar (sırayla):
 **Embedding üretimi:**
 - **Default (yerel):** `intfloat/multilingual-e5-large` via `sentence-transformers`. İlk çalıştırmada ~2 GB indirir, `~/.kopya-tespit/models/` cache'lenir.
 - **Alternatif (yerel, daha küçük):** `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` (~470 MB)
-- **API alternatifi (LiteLLM):** `openai/text-embedding-3-small`, `voyage/voyage-3` vs. — Settings'ten model adı verilir.
+- **API alternatifi:** OpenRouter embedding sunmadığı için bu projede embedding her zaman yereldir. İleride OpenAI embedding API gibi ek bir kanal istenirse bağımsız bir client eklenir; OpenRouter LLM bağımlılığı bundan etkilenmez.
 - **Kritik:** `multilingual-e5-large` modeli için input prefix'i gerekli: cümleler `"query: " + cumle` ya da `"passage: " + cumle` olarak verilir. `embeddings.py` bunu otomatik halletmeli.
 
 **Saklama:**
@@ -345,8 +345,8 @@ Adımlar (sırayla):
 ### 6.6 Katman 3: LLM Hakem (`backend/ai/llm_judge.py`)
 
 **Çağrı yapısı:**
-- LiteLLM ile, settings'teki model string'i kullanılır.
-- **Yapılandırılmış JSON çıktı** zorunlu. LiteLLM `response_format={"type": "json_object"}` veya prompt'ta JSON schema talebi.
+- OpenRouter `POST {api_base}/chat/completions` endpoint'ine `httpx.AsyncClient` ile istek atılır. Settings'teki `model` (örn. `anthropic/claude-3.5-haiku`) doğrudan payload'a yazılır.
+- **Yapılandırılmış JSON çıktı** zorunlu: payload'a `response_format={"type": "json_object"}` eklenir; modeller bunu desteklemiyorsa prompt JSON şemasını da içerir.
 - **Türkçe prompt** (template `prompts.py` içinde, aşağıda örnek).
 - Her çift için **tek çağrı**, hem MinHash hem embedding skorlarıyla birlikte gönderilir.
 - Anonimleştirme: prompt'a öğrenci adı/numarası **gönderilmez**, sadece "Submission A" ve "Submission B" ve metin parçaları.
@@ -386,7 +386,7 @@ Embedding benzerliği: {embedding_score:.2f}
 
 **Hata yönetimi:**
 - LLM hata verirse veya invalid JSON dönerse: pair'in `llm_*` alanları null bırakılır, UI "AI analizi yapılamadı" der ama MinHash/embedding skorları gösterilir.
-- Rate limit / timeout için 3× retry, exponential backoff (LiteLLM built-in).
+- Rate limit (HTTP 429) ve timeout için 3× retry, exponential backoff (`httpx` üzerinde elle yazılan basit backoff loop'u).
 
 **Pasaj uzunluğu:** Submission'lar uzun olabilir. Sadece `matched_spans`'tan ±200 karakter context alınıp gönderilir, full text değil. Token tasarrufu + odaklı analiz.
 
@@ -394,24 +394,23 @@ Embedding benzerliği: {embedding_score:.2f}
 
 ## 7. AI Sağlayıcı Konfigürasyonu
 
-`backend/ai/client.py` LiteLLM'i settings'ten okuyarak yapılandırır.
+`backend/ai/llm_client.py` OpenRouter'a chat-completions çağrısı yapan ince bir `httpx.AsyncClient` sarıcısıdır; ayarları settings tablosundan okur. Modeller doğrudan OpenRouter slug'ı olarak yazılır (örn. `anthropic/claude-3.5-haiku`, `openai/gpt-4o-mini`).
 
 **Settings yapısı (settings tablosunda JSON value'lar):**
 
 ```json
 {
   "llm": {
-    "model": "openrouter/anthropic/claude-3.5-haiku",
-    "api_key": "sk-...",
-    "api_base": null,
+    "provider": "openrouter",
+    "model": "anthropic/claude-3.5-haiku",
+    "api_key": null,
+    "api_base": "https://openrouter.ai/api/v1",
     "max_tokens": 1000,
     "temperature": 0.0
   },
   "embedding": {
-    "mode": "local",                          // "local" | "api"
-    "local_model": "intfloat/multilingual-e5-large",
-    "api_model": "openai/text-embedding-3-small",
-    "api_key": null
+    "mode": "local",
+    "local_model": "intfloat/multilingual-e5-large"
   },
   "thresholds": {
     "minhash_jaccard": 0.3,
@@ -422,7 +421,7 @@ Embedding benzerliği: {embedding_score:.2f}
 }
 ```
 
-**API key güvenliği:** İlk versiyonda düz JSON. **`config.json` `~/.kopya-tespit/` altında, kullanıcının home klasörü dışına çıkmıyor.** İleride OS keychain entegrasyonu (`keyring` paketi) yapılabilir — Faz 2.
+**API key güvenliği:** OpenRouter key'i settings/config JSON'a yazılmaz. Kullanıcı proje kökündeki `.env` dosyasına `KOPYA_TESPIT_OPENROUTER_API_KEY=...` girer; `.env` `.gitignore` içindedir. API ve UI sadece key'in var/yok durumunu gösterir.
 
 ---
 
@@ -591,8 +590,8 @@ Ajan bu sırayı takip eder. Her fazın **acceptance criteria**'sı belirtilmiş
 **AC:** API tek tek curl ile test edilebilir. Ders/ödev/submission CRUD çalışıyor. Faz 1 algoritması bağlanmış.
 
 ### Faz 4 — AI Layer (2 oturum)
-- [ ] `backend/ai/client.py` — LiteLLM yapılandırması
-- [ ] `backend/ai/embeddings.py` — local + API
+- [ ] `backend/ai/llm_client.py` — OpenRouter chat-completions client (httpx)
+- [ ] `backend/ai/embeddings.py` — yerel sentence-transformers
 - [ ] `backend/ai/semantic_match.py` — cosine similarity
 - [ ] `backend/ai/llm_judge.py` — JSON çıktılı çağrı
 - [ ] `backend/ai/prompts.py`
@@ -674,7 +673,7 @@ uv run python -m backend.eval.benchmark        # eval
 Aşağıdaki noktalar plan içinde varsayım olarak kararlaştırıldı; ajan implementasyon sırasında alternatif önerebilir ama default olarak bunları kullanır:
 
 1. **Proje adı:** Plan boyunca `kopya-tespit` placeholder kullanıldı. Faruk son adı belirleyecek.
-2. **Default LLM modeli:** Plan `openrouter/anthropic/claude-3.5-haiku` öneriyor (ucuz, hızlı, Türkçe iyi). Hoca settings'ten değiştirebilir.
+2. **Default LLM modeli:** OpenRouter slug'ı `anthropic/claude-3.5-haiku` (ucuz, hızlı, Türkçe iyi). Hoca settings'ten model alanını değiştirerek diğer OpenRouter modellerine geçebilir.
 3. **Auth:** Yok (local single-user). İleride paylaşılan lab makinesi için eklenebilir.
 4. **Sürüm kontrolü:** Submission güncellemeleri yok — yüklenen dosya silinene kadar değişmez.
 5. **Çoklu dil desteği:** UI sadece Türkçe. Multi-language ileri sürüm.

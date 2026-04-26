@@ -111,6 +111,8 @@ async def upload_submissions(
         try:
             extracted_text = await to_thread(extract_text, file_path)
         except Exception as exc:
+            if file_path.exists():
+                file_path.unlink()
             raise HTTPException(
                 status_code=400,
                 detail={"error": f"Dosya okunamadı: {filename}", "code": "extraction_failed"},
@@ -133,6 +135,7 @@ async def upload_submissions(
 
     assignment.status = "draft"
     assignment.progress = 0.0
+    await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
     await session.commit()
     return {"uploaded": uploaded}
 

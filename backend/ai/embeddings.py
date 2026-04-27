@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 import re
 
 import numpy as np
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -73,7 +77,15 @@ class LocalEmbeddingModel:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
+            _log.info(
+                "Embedding modeli diske/önbelleğe yükleniyor: %s (cache: %s). "
+                "İlk seferde HuggingFace’ten indirme CPU’ya göre birkaç dakika sürebilir; ilerleme burada takılabilir gibi görünebilir.",
+                self.model_name,
+                self.cache_dir,
+            )
+            t0 = time.perf_counter()
             self._model = SentenceTransformer(self.model_name, cache_folder=self.cache_dir)
+            _log.info("Embedding modeli bellekte hazır (%.1f s).", time.perf_counter() - t0)
         return self._model
 
 

@@ -12,7 +12,12 @@ from backend.ai.embeddings import get_local_embedding_model
 from backend.ai.llm_client import OpenRouterClient, llm_config_from_settings
 from backend.api.schemas import SettingsUpdate
 from backend.api.serializers import serialize_settings
-from backend.config import DEFAULT_SETTINGS, get_config
+from backend.config import (
+    DEFAULT_SETTINGS,
+    get_config,
+    resolve_settings_effective,
+    strip_incoming_respecting_env_locks,
+)
 from backend.db.models import Setting
 from backend.db.session import get_session
 
@@ -22,8 +27,8 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 @router.get("")
 async def get_settings(session: AsyncSession = Depends(get_session)) -> dict:
     rows = (await session.scalars(select(Setting))).all()
-    settings = serialize_settings(list(rows))
-    return _with_secret_status(settings)
+    raw = serialize_settings(list(rows)) or {}
+    return _with_secret_status(resolve_settings_effective(raw))
 
 
 @router.put("")
@@ -39,6 +44,9 @@ async def update_settings(
         if value is not None:
             if key == "llm":
                 value = {field: field_value for field, field_value in value.items() if field != "api_key"}
+            value = strip_incoming_respecting_env_locks(key, value)
+            if value is None:
+                continue
             merged = {**settings.get(key, {}), **value}
             if key == "llm":
                 merged["api_key"] = None
@@ -52,13 +60,14 @@ async def update_settings(
             row.value = json.dumps(value, ensure_ascii=False)
 
     await session.commit()
-    return _with_secret_status(settings)
+    raw = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    return _with_secret_status(resolve_settings_effective(raw))
 
 
 @router.post("/test-llm")
 async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
-    settings = serialize_settings((await session.scalars(select(Setting))).all())
-    config = llm_config_from_settings(settings)
+    raw = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    config = llm_config_from_settings(raw)
     if not config.api_key:
         raise HTTPException(
             status_code=400,
@@ -87,8 +96,8 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
 
 @router.post("/test-embedding")
 async def test_embedding(session: AsyncSession = Depends(get_session)) -> dict:
-    settings = serialize_settings((await session.scalars(select(Setting))).all())
-    model_name = settings.get("embedding", {}).get("local_model") or DEFAULT_SETTINGS["embedding"]["local_model"]
+    raw = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    model_name = resolve_settings_effective(raw)["embedding"]["local_model"]
     model = get_local_embedding_model(model_name, str(get_config().models_dir))
     try:
         vectors = await to_thread(model.encode, ["Bu kısa cümle embedding bağlantısını test eder."])
@@ -106,8 +115,16 @@ async def test_embedding(session: AsyncSession = Depends(get_session)) -> dict:
     }
 
 
-def _with_secret_status(settings: dict) -> dict:
-    masked = deepcopy(settings)
+def _with_secret_status(effective: dict) -> dict:
+    masked = deepcopy(effective)
+    cfg = get_config()
     masked.setdefault("llm", {})["api_key"] = None
-    masked["llm"]["api_key_source"] = "env" if get_config().openrouter_api_key else "missing"
+    llm = masked.setdefault("llm", {})
+    emb = masked.setdefault("embedding", {})
+    llm["api_key_source"] = "env" if cfg.openrouter_api_key else "missing"
+    llm["model_source"] = "env" if cfg.llm_model is not None else "database"
+    llm["api_base_source"] = "env" if cfg.llm_api_base is not None else "database"
+    llm["max_tokens_source"] = "env" if cfg.llm_max_tokens is not None else "database"
+    llm["temperature_source"] = "env" if cfg.llm_temperature is not None else "database"
+    emb["local_model_source"] = "env" if cfg.embedding_local_model is not None else "database"
     return masked

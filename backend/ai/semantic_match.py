@@ -12,6 +12,8 @@ class SemanticMatchResult:
     score: float
     spans: list[dict[str, int | str | float]]
     strong_match_count: int
+    max_score: float = 0.0
+    coverage: float = 0.0
 
 
 def cosine_matrix(left: np.ndarray, right: np.ndarray) -> np.ndarray:
@@ -40,7 +42,7 @@ def find_semantic_matches(
         candidates.append((float(matrix[a_index, b_index]), int(a_index), int(b_index)))
 
     candidates.sort(reverse=True)
-    spans: list[dict[str, int | str | float]] = []
+    matches: list[tuple[float, int, int]] = []
     used_a: set[int] = set()
     used_b: set[int] = set()
     for score, a_index, b_index in candidates:
@@ -48,6 +50,10 @@ def find_semantic_matches(
             continue
         used_a.add(a_index)
         used_b.add(b_index)
+        matches.append((score, a_index, b_index))
+
+    spans: list[dict[str, int | str | float]] = []
+    for score, a_index, b_index in matches[:max_spans]:
         chunk_a = chunks_a[a_index]
         chunk_b = chunks_b[b_index]
         spans.append(
@@ -60,13 +66,19 @@ def find_semantic_matches(
                 "score": round(score, 4),
             }
         )
-        if len(spans) >= max_spans:
-            break
+
+    score, coverage = _aggregate_semantic_score(
+        matches=matches,
+        chunks_a_count=len(chunks_a),
+        chunks_b_count=len(chunks_b),
+    )
 
     return SemanticMatchResult(
-        score=float(matrix.max()),
+        score=score,
         spans=spans,
-        strong_match_count=len(candidates),
+        strong_match_count=len(matches),
+        max_score=float(matches[0][0]) if matches else float(matrix.max()),
+        coverage=coverage,
     )
 
 
@@ -75,3 +87,21 @@ def _normalize_rows(matrix: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(values, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     return values / norms
+
+
+def _aggregate_semantic_score(
+    matches: list[tuple[float, int, int]],
+    chunks_a_count: int,
+    chunks_b_count: int,
+) -> tuple[float, float]:
+    if not matches or chunks_a_count == 0 or chunks_b_count == 0:
+        return 0.0, 0.0
+
+    used_a = {a_index for _, a_index, _ in matches}
+    used_b = {b_index for _, _, b_index in matches}
+    coverage = ((len(used_a) / chunks_a_count) + (len(used_b) / chunks_b_count)) / 2
+    average_score = float(np.mean([score for score, _, _ in matches]))
+
+    # Keep a small similarity component, but require document coverage for high scores.
+    score = average_score * (0.25 + 0.75 * coverage)
+    return round(min(1.0, score), 4), round(coverage, 4)

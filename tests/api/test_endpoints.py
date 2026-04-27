@@ -2,8 +2,10 @@ from pathlib import Path
 
 import httpx
 
+import backend.config as config_module
 from backend.api import assignments as assignments_api
 from backend.api import courses as courses_api
+from backend.api import settings as settings_api
 from backend.config import AppConfig
 from backend.db.models import Assignment
 from backend.db.session import get_session, get_session_factory, init_database
@@ -11,7 +13,23 @@ from backend.main import app
 
 
 async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatch) -> None:
-    config = AppConfig(app_dir=tmp_path / "app-data")
+    for key in (
+        "KOPYA_TESPIT_OPENROUTER_API_KEY",
+        "KOPYA_TESPIT_LLM_MODEL",
+        "KOPYA_TESPIT_LLM_API_BASE",
+        "KOPYA_TESPIT_LLM_MAX_TOKENS",
+        "KOPYA_TESPIT_LLM_TEMPERATURE",
+        "KOPYA_TESPIT_LLM_MAX_RETRIES",
+        "KOPYA_TESPIT_LLM_RETRY_BASE_SECONDS",
+        "KOPYA_TESPIT_LLM_RETRY_MAX_SECONDS",
+        "KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS",
+        "KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    # Proje .env + ortam; testte yalnızca yalıtılmış örnek (Pydantic .env yüklemesini kapat)
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
     await init_database(config)
     session_factory = get_session_factory(config)
 
@@ -29,6 +47,7 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(assignments_api, "get_config", lambda: config)
     monkeypatch.setattr(courses_api, "get_config", lambda: config)
+    monkeypatch.setattr(settings_api, "get_config", lambda: config)
     monkeypatch.setattr(assignments_api, "run_analysis", fake_run_analysis)
     app.dependency_overrides[get_session] = override_session
 
@@ -81,6 +100,16 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             status_response = await client.get(f"/api/assignments/{assignment_id}/status")
             assert status_response.status_code == 200
             assert status_response.json()["status"] == "completed"
+
+            reset_response = await client.post(f"/api/assignments/{assignment_id}/reset-analysis")
+            assert reset_response.status_code == 200
+            assert reset_response.json()["status"] == "draft"
+            assert reset_response.json()["progress"] == 0.0
+            assert reset_response.json()["pair_count"] == 0
+
+            reset_status_response = await client.get(f"/api/assignments/{assignment_id}/status")
+            assert reset_status_response.status_code == 200
+            assert reset_status_response.json()["status"] == "draft"
 
             settings_response = await client.get("/api/settings")
             assert settings_response.status_code == 200

@@ -1,6 +1,6 @@
 'use client';
 
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, FileUp, Flag, Moon, Pencil, Plus, RefreshCw,
   Search, Settings, Sun, Trash2, X,
@@ -23,8 +23,10 @@ type Assignment = {
 type Submission = {
   id: string; student_name: string; filename: string; text_length: number;
 };
+type SpanKind = 'exact' | 'semantic' | 'mixed';
+type HighlightRange = { start: number; end: number; kind: SpanKind; score?: number };
 type Span = {
-  a_start: number; a_end: number; b_start: number; b_end: number; kind: string;
+  a_start: number; a_end: number; b_start: number; b_end: number; kind: string; score?: number;
 };
 type Pair = {
   id: string; submission_a_name: string; submission_b_name: string;
@@ -33,11 +35,16 @@ type Pair = {
   llm_category: string | null; llm_confidence: number | null; llm_explanation: string | null;
   matched_spans: Span[]; reviewed: boolean; flagged: boolean;
 };
+type PairFilter = 'all' | 'definite_copy' | 'copy_candidate' | 'ai_copy' | 'strong_exact' | 'strong_semantic' | 'flagged' | 'unreviewed';
 type PairDetail = Pair & { submission_a_text: string; submission_b_text: string };
+type AnalysisStatus = { id: string; status: string; progress: number; analyzed_at: string | null };
 
 type AppSettings = {
-  llm:     { provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing'; api_base: string | null; max_tokens: number; temperature: number };
-  embedding:{ mode: string; local_model: string };
+  llm:     { provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing';
+    api_base: string | null; max_tokens: number; temperature: number;
+    model_source?: 'env' | 'database'; api_base_source?: 'env' | 'database';
+    max_tokens_source?: 'env' | 'database'; temperature_source?: 'env' | 'database' };
+  embedding:{ mode: string; local_model: string; local_model_source?: 'env' | 'database' };
   thresholds:{ minhash_jaccard: number; embedding_cosine: number; llm_trigger_minhash: number; llm_trigger_embedding: number };
 };
 
@@ -56,6 +63,7 @@ export default function Home() {
   const [showAssignmentInput, setShowAIn]   = useState(false);
   const [assignment, setAssignment]          = useState<Assignment | null>(null);
   const [pairs, setPairs]                   = useState<Pair[]>([]);
+  const [pairFilter, setPairFilter]         = useState<PairFilter>('all');
   const [selectedPair, setSelectedPair]      = useState<PairDetail | null>(null);
   const [files, setFiles]                   = useState<FileList | null>(null);
   const [busy, setBusy]                     = useState(false);
@@ -82,12 +90,75 @@ export default function Home() {
   }, [dark]);
 
   /* load courses once */
+  // refreshCourses her render'da yeni; yalnızca mount'ta getirmek istiyoruz
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnızca ilk yükleme
   useEffect(() => { void refreshCourses(); }, []);
   useEffect(() => {
-    if (!selectedAssignmentId) { setAssignment(null); setPairs([]); setSelectedPair(null); return; }
+    if (!selectedAssignmentId) { setAssignment(null); setPairs([]); setPairFilter('all'); setSelectedPair(null); return; }
     void refreshAssignment(selectedAssignmentId);
     void refreshPairs(selectedAssignmentId);
+    setPairFilter('all');
   }, [selectedAssignmentId]);
+
+  useEffect(() => {
+    if (!selectedAssignmentId || assignment?.status !== 'analyzing') return;
+
+    let cancelled = false;
+    let finalized = false;
+    const source = new EventSource(`/api/assignments/${selectedAssignmentId}/events`);
+
+    async function refreshAfterFinalStatus(status: AnalysisStatus) {
+      const [nextAssignment, nextPairs, nextCourse] = await Promise.all([
+        apiGet<Assignment>(`/api/assignments/${selectedAssignmentId}`),
+        apiGet<Pair[]>(`/api/assignments/${selectedAssignmentId}/pairs`),
+        selectedCourseId ? apiGet<Course>(`/api/courses/${selectedCourseId}`) : Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+
+      startTransition(() => {
+        setAssignment(nextAssignment);
+        setPairs(nextPairs);
+        if (nextCourse) setCourses(prev => prev.map(c => c.id === nextCourse.id ? nextCourse : c));
+        setSelectedPair(cur => cur && nextPairs.some(pair => pair.id === cur.id) ? cur : null);
+      });
+
+      if (status.status === 'completed') setMessage('Analiz tamamlandı, sonuçlar güncellendi.');
+      else if (status.status === 'failed') setError('Analiz başarısız oldu.');
+      else if (status.status === 'draft') setMessage('Analiz sıfırlandı.');
+    }
+
+    function handleStatus(event: MessageEvent<string>) {
+      const status = JSON.parse(event.data) as AnalysisStatus;
+      if (status.id !== selectedAssignmentId || cancelled) return;
+
+      if (status.status === 'completed' || status.status === 'failed' || status.status === 'draft') {
+        finalized = true;
+        source.close();
+        void refreshAfterFinalStatus(status);
+        return;
+      }
+
+      startTransition(() => {
+        setAssignment(cur => cur && cur.id === selectedAssignmentId
+          ? {...cur, status: status.status, progress: status.progress}
+          : cur);
+      });
+    }
+
+    source.addEventListener('status', handleStatus as EventListener);
+    source.onerror = () => {
+      if (!cancelled && !finalized) {
+        setError('Analiz canlı bağlantısı koptu. Yeniden denemek için sayfayı yenileyebilir veya analizi sıfırlayabilirsiniz.');
+      }
+      source.close();
+    };
+
+    return () => {
+      cancelled = true;
+      source.removeEventListener('status', handleStatus as EventListener);
+      source.close();
+    };
+  }, [assignment?.status, selectedAssignmentId, selectedCourseId]);
 
   /* toast auto-dismiss */
   useEffect(() => { (message || error) ? startToast() : undefined; }, [message, error]);
@@ -98,6 +169,8 @@ export default function Home() {
   }
 
   const selectedCourse = useMemo(() => courses.find(c => c.id === selectedCourseId), [courses, selectedCourseId]);
+  const pairStats = getPairStats(pairs);
+  const visiblePairs = pairs.filter(pair => filterPair(pair, pairFilter));
 
   /* ---- API helpers ---- */
   async function refreshCourses() {
@@ -189,19 +262,25 @@ export default function Home() {
     if (!selectedAssignmentId) return;
     await runAction(async () => {
       await apiJson(`/api/assignments/${selectedAssignmentId}/analyze`,'POST');
+      setSelectedPair(null);
+      setPairs([]);
+      setAssignment(cur => cur ? {...cur, status: 'analyzing', progress: 0} : cur);
+      await refreshSelCourse();
       setMessage('Analiz başlatıldı.');
-      let finalStatus = 'analyzing';
-      for (let i=0;i<60;i++) {
-        const s = await apiGet<{status:string;progress:number}>(`/api/assignments/${selectedAssignmentId}/status`);
-        setAssignment(cur => cur ? {...cur, status:s.status, progress:s.progress} : cur);
-        finalStatus = s.status;
-        if (s.status==='completed'||s.status==='failed') break;
-        await new Promise(r=>setTimeout(r,800));
-      }
-      await refreshAssignment(selectedAssignmentId); await refreshPairs(selectedAssignmentId); await refreshSelCourse();
-      if (finalStatus==='failed') throw new Error('Analiz başarısız oldu.');
-      if (finalStatus==='completed') setMessage('Analiz tamamlandı.');
-      else setMessage('Analiz hâlâ devam ediyor; sayfayı açık tutmaya gerek yok.');
+    });
+  }
+  async function resetAnalysis() {
+    if (!selectedAssignmentId) return;
+    const ok = window.confirm('Analiz durumu, eşleşme sonuçları ve işaretlemeler sıfırlansın mı? Yüklenen dosyalar kalır.');
+    if (!ok) return;
+
+    await runAction(async () => {
+      const reset = await apiJson<Assignment>(`/api/assignments/${selectedAssignmentId}/reset-analysis`,'POST');
+      setAssignment(reset);
+      setPairs([]);
+      setSelectedPair(null);
+      await refreshSelCourse();
+      setMessage('Analiz sıfırlandı. Baştan başlatabilirsiniz.');
     });
   }
   async function openPair(pid: string) {
@@ -394,7 +473,10 @@ export default function Home() {
                       <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf" multiple onChange={(e:ChangeEvent<HTMLInputElement>)=>setFiles(e.target.files)} />
                       <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy||!files?.length}><FileUp className="mr-1.5 inline h-4 w-4" />Yükle</button>
                     </form>
-                    <button className="w-full rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy||assignment.submission_count<2} onClick={()=>void analyze()}><Search className="mr-1.5 inline h-4 w-4" />Analizi başlat</button>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy||assignment.status==='analyzing'||assignment.submission_count<2} onClick={()=>void analyze()}><Search className="mr-1.5 inline h-4 w-4" />{assignment.status==='analyzing' ? 'Analiz sürüyor' : 'Analizi başlat'}</button>
+                      <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy||(assignment.status==='draft'&&pairs.length===0)} onClick={()=>void resetAnalysis()}><RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla</button>
+                    </div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       {(assignment.submissions??[]).map(sub => (
                         <div key={sub.id} className="group flex items-center justify-between rounded border border-ink/10 bg-paper px-3 py-2 text-sm transition dark:border-text-primary-dark/10 dark:bg-surface-dark">
@@ -413,26 +495,54 @@ export default function Home() {
                   <EmptyState text="Analiz tamamlanınca şüpheli çiftler burada listelenir." />
                 ) : (
                   <div className="space-y-2">
-                    {pairs.map(pair => (
-                      <div key={pair.id} className="flex flex-col gap-2 rounded border border-ink/10 bg-paper p-3 transition sm:flex-row sm:items-center sm:justify-between dark:border-text-primary-dark/10 dark:bg-surface-dark">
-                        <div className="min-w-0">
-                          <strong className="text-xs sm:text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
-                          <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
-                            <span>MinHash: {formatScore(pair.minhash_score)}</span>
-                            {pair.embedding_score!==null && <span>Embed: {formatScore(pair.embedding_score)}</span>}
-                            {pair.llm_category && <span className="rounded bg-brass/15 px-1 text-brass dark:bg-brass/20">{llmCategoryLabel(pair.llm_category)}</span>}
-                            <span>{pair.matched_spans.length} pasaj</span>
-                            {pair.reviewed && <span className="text-moss dark:text-brass">✓ İncelendi</span>}
-                          </p>
-                        </div>
-                        <div className="flex gap-1.5">
-                          <button className="rounded border border-ink/20 px-3 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={()=>void openPair(pair.id)}>İncele</button>
-                          <button className={`rounded px-3 py-1.5 text-xs font-medium transition ${pair.flagged ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'}`} onClick={()=>void updatePair(pair.id,{flagged:!pair.flagged})}>
-                            <Flag className="mr-1 inline h-3 w-3" />{pair.flagged?'Flagli':'Flag'}
+                    <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+                      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                        {PAIR_FILTERS.map(filter => (
+                          <button
+                            key={filter.key}
+                            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                              pairFilter === filter.key
+                                ? 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'
+                                : 'bg-paper text-ink/60 hover:bg-ink/5 dark:bg-surface-dark dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark/10'
+                            }`}
+                            onClick={() => setPairFilter(filter.key)}
+                          >
+                            {filter.label} <span className="ml-1 tabular-nums opacity-70">{pairFilterCount(pairStats, filter.key)}</span>
                           </button>
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                      <div className="space-y-1 text-[11px] text-ink/45 dark:text-text-primary-dark/45">
+                        <p><strong>Yüksek olasılıklı kopya:</strong> AI kelime kopyası veya çok güçlü birebir skor/kanıt; nihai karar için yine inceleyin.</p>
+                        <p><strong>Kopya adayı:</strong> AI kelime kopyası/paraphrase, flagli, MinHash ≥ %30 veya embedding ≥ %70 olan çiftler.</p>
+                        <p><strong>Birebir güçlü:</strong> kelime dizisi örtüşmesi yüksek; <strong>Anlamsal güçlü:</strong> anlam benzerliği yüksek, birebir metin olmayabilir.</p>
+                      </div>
+                    </div>
+                    {visiblePairs.length===0 ? (
+                      <EmptyState text="Bu filtrede gösterilecek çift yok." />
+                    ) : visiblePairs.map(pair => {
+                      const summary = summarizeSpans(pair.matched_spans);
+                      return (
+                        <div key={pair.id} className="flex flex-col gap-2 rounded border border-ink/10 bg-paper p-3 transition sm:flex-row sm:items-center sm:justify-between dark:border-text-primary-dark/10 dark:bg-surface-dark">
+                          <div className="min-w-0">
+                            <strong className="text-xs sm:text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
+                            <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+                              <span>MinHash: {formatScore(pair.minhash_score)}</span>
+                              {pair.embedding_score!==null && <span>Embed: {formatScore(pair.embedding_score)}</span>}
+                              {pair.llm_category && <span className="rounded bg-brass/15 px-1 text-brass dark:bg-brass/20">{llmCategoryLabel(pair.llm_category)}</span>}
+                              <span>{summary.exact} birebir</span>
+                              {summary.semantic > 0 && <span>{summary.semantic} anlamsal</span>}
+                              {pair.reviewed && <span className="text-moss dark:text-brass">✓ İncelendi</span>}
+                            </p>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button className="rounded border border-ink/20 px-3 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={()=>void openPair(pair.id)}>İncele</button>
+                            <button className={`rounded px-3 py-1.5 text-xs font-medium transition ${pair.flagged ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'}`} onClick={()=>void updatePair(pair.id,{flagged:!pair.flagged})}>
+                              <Flag className="mr-1 inline h-3 w-3" />{pair.flagged?'Flagli':'Flag'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </Panel>
@@ -460,6 +570,7 @@ export default function Home() {
                             {selectedPair.llm_explanation && <p className="mt-1 text-ink/60 dark:text-text-primary-dark/50">{selectedPair.llm_explanation}</p>}
                           </div>
                         )}
+                        <HighlightLegend pair={selectedPair} />
                       </div>
                       <button className="rounded border border-ink/20 px-2.5 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={()=>void updatePair(selectedPair.id,{reviewed:true})}>İncelendi</button>
                     </div>
@@ -565,12 +676,16 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
             <legend className={sectionCls}>LLM Sağlayıcı (OpenRouter)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
-                <span className={labelCls}>Model</span>
-                <input className={inputCls} value={draft?.llm.model??''} onChange={e=>update('llm','model',e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+                <span className={labelCls}>Model {draft?.llm.model_source==='env' && <span className="normal-case text-ink/35 dark:text-text-primary-dark/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.llm.model_source==='env'} value={draft?.llm.model??''} onChange={e=>update('llm','model',e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+                {draft?.llm.model_source==='env' && (
+                  <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>
+                )}
               </label>
               <label className="block">
-                <span className={labelCls}>API Base</span>
-                <input className={inputCls} value={draft?.llm.api_base??''} onChange={e=>update('llm','api_base',e.target.value||null)} placeholder="https://openrouter.ai/api/v1" />
+                <span className={labelCls}>API Base {draft?.llm.api_base_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.llm.api_base_source==='env'} value={draft?.llm.api_base??''} onChange={e=>update('llm','api_base',e.target.value||null)} placeholder="https://openrouter.ai/api/v1" />
+                {draft?.llm.api_base_source==='env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_API_BASE</p>}
               </label>
               <label className="block">
                 <span className={labelCls}>API Key</span>
@@ -582,12 +697,12 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
               </label>
               <div className="flex gap-2">
                 <label className="flex-1">
-                  <span className={labelCls}>Max Token</span>
-                  <input className={inputCls} type="number" value={draft?.llm.max_tokens??1000} onChange={e=>update('llm','max_tokens',Number(e.target.value))} />
+                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source==='env'} value={draft?.llm.max_tokens??1000} onChange={e=>update('llm','max_tokens',Number(e.target.value))} />
                 </label>
                 <label className="w-24">
-                  <span className={labelCls}>Temp</span>
-                  <input className={inputCls} type="number" step="0.1" min="0" max="1" value={draft?.llm.temperature??0} onChange={e=>update('llm','temperature',Number(e.target.value))} />
+                  <span className={labelCls}>Temp {draft?.llm.temperature_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source==='env'} value={draft?.llm.temperature??0} onChange={e=>update('llm','temperature',Number(e.target.value))} />
                 </label>
               </div>
             </div>
@@ -598,11 +713,14 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
             <legend className={sectionCls}>Embedding (Yerel)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
-                <span className={labelCls}>Yerel Model</span>
-                <input className={inputCls} value={draft?.embedding.local_model??''} onChange={e=>update('embedding','local_model',e.target.value)} placeholder="intfloat/multilingual-e5-large" />
+                <span className={labelCls}>Yerel Model {draft?.embedding.local_model_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.embedding.local_model_source==='env'} value={draft?.embedding.local_model??''} onChange={e=>update('embedding','local_model',e.target.value)} placeholder="intfloat/multilingual-e5-large" />
+                {draft?.embedding.local_model_source==='env' && (
+                  <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL ile; arayüzden değişmez.</p>
+                )}
               </label>
               <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">
-                Embedding her zaman yerel olarak <code>sentence-transformers</code> ile uretilir. Model ilk calistirmada ~2 GB indirilir, sonra cihazda cache'lenir.
+                Embedding her zaman yerel olarak <code>sentence-transformers</code> ile uretilir. Model ilk calistirmada ~2 GB indirilir, sonra cihazda cache&apos;lenir.
               </p>
             </div>
           </fieldset>
@@ -707,19 +825,202 @@ function llmCategoryLabel(c: string) {
   return m[c]??c;
 }
 
+const PAIR_FILTERS: { key: PairFilter; label: string }[] = [
+  { key: 'all', label: 'Tümü' },
+  { key: 'definite_copy', label: 'Yüksek olasılık' },
+  { key: 'copy_candidate', label: 'Kopya adayı' },
+  { key: 'ai_copy', label: 'AI kopya' },
+  { key: 'strong_exact', label: 'Birebir güçlü' },
+  { key: 'strong_semantic', label: 'Anlamsal güçlü' },
+  { key: 'flagged', label: 'Flagli' },
+  { key: 'unreviewed', label: 'İncelenmemiş' },
+];
+
+function filterPair(pair: Pair, filter: PairFilter) {
+  switch (filter) {
+    case 'definite_copy':
+      return isDefiniteCopy(pair);
+    case 'copy_candidate':
+      return isCopyCandidate(pair);
+    case 'ai_copy':
+      return pair.llm_category === 'kelime_kopya' || pair.llm_category === 'paraphrase';
+    case 'strong_exact':
+      return (pair.minhash_score ?? 0) >= 0.3;
+    case 'strong_semantic':
+      return (pair.embedding_score ?? 0) >= 0.7;
+    case 'flagged':
+      return pair.flagged;
+    case 'unreviewed':
+      return !pair.reviewed;
+    case 'all':
+    default:
+      return true;
+  }
+}
+
+function isCopyCandidate(pair: Pair) {
+  if (!pair.flagged && (pair.llm_category === 'rastlanti' || pair.llm_category === 'ortak_kaynak')) return false;
+  return (
+    pair.flagged
+    || pair.llm_category === 'kelime_kopya'
+    || pair.llm_category === 'paraphrase'
+    || (pair.minhash_score ?? 0) >= 0.3
+    || (pair.embedding_score ?? 0) >= 0.7
+  );
+}
+
+function isDefiniteCopy(pair: Pair) {
+  const summary = summarizeSpans(pair.matched_spans);
+  return (
+    pair.llm_category === 'kelime_kopya'
+    || (pair.minhash_score ?? 0) >= 0.5
+    || ((pair.minhash_score ?? 0) >= 0.35 && summary.exact >= 3)
+  );
+}
+
+function getPairStats(pairs: Pair[]) {
+  return {
+    all: pairs.length,
+    definite_copy: pairs.filter(isDefiniteCopy).length,
+    copy_candidate: pairs.filter(isCopyCandidate).length,
+    ai_copy: pairs.filter(pair => pair.llm_category === 'kelime_kopya' || pair.llm_category === 'paraphrase').length,
+    strong_exact: pairs.filter(pair => (pair.minhash_score ?? 0) >= 0.3).length,
+    strong_semantic: pairs.filter(pair => (pair.embedding_score ?? 0) >= 0.7).length,
+    flagged: pairs.filter(pair => pair.flagged).length,
+    unreviewed: pairs.filter(pair => !pair.reviewed).length,
+  } satisfies Record<PairFilter, number>;
+}
+
+function pairFilterCount(stats: Record<PairFilter, number>, filter: PairFilter) {
+  return stats[filter] ?? 0;
+}
+
+function HighlightLegend({ pair }: { pair: PairDetail }) {
+  const rawSummary = summarizeSpans(pair.matched_spans);
+  const leftSummary = summarizeHighlightRanges(
+    buildHighlightRanges(pair.submission_a_text, pair.matched_spans, 'a'),
+  );
+  const rightSummary = summarizeHighlightRanges(
+    buildHighlightRanges(pair.submission_b_text, pair.matched_spans, 'b'),
+  );
+  return (
+    <div className="mt-2 space-y-1.5 text-[11px] text-ink/55 dark:text-text-primary-dark/55">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-ember/55 ring-1 ring-ember/40" />
+          Birebir
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-moss/35 ring-1 ring-moss/40 dark:bg-moss/50" />
+          Anlamsal
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-brass/45 ring-1 ring-brass/40" />
+          Örtüşen
+        </span>
+        {rawSummary.maxSemanticScore !== null && <span>En yüksek anlamsal: {formatScore(rawSummary.maxSemanticScore)}</span>}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink/45 dark:text-text-primary-dark/45">
+        <span>Kanıt: {rawSummary.exact} birebir, {rawSummary.semantic} anlamsal</span>
+        <span>Gösterim A: {leftSummary.total} blok</span>
+        <span>Gösterim B: {rightSummary.total} blok</span>
+      </div>
+    </div>
+  );
+}
+
 function renderHighlighted(text: string, spans: Span[], side: 'a'|'b') {
-  const ranges = spans
-    .map(s=>({start:side==='a'?s.a_start:s.b_start,end:side==='a'?s.a_end:s.b_end}))
-    .filter(r=>r.start>=0&&r.end>r.start)
-    .sort((a,b)=>a.start-b.start);
-  const merged:{start:number;end:number}[]=[];
-  for(const r of ranges){const l=merged[merged.length-1];if(!l||r.start>l.end)merged.push({...r});else l.end=Math.max(l.end,r.end);}
+  const ranges = buildHighlightRanges(text, spans, side);
+  if (ranges.length === 0) return text;
+
   const parts:React.ReactNode[]=[];let cur=0;
-  merged.forEach((r,i)=>{
-    if(r.start>cur)parts.push(<span key={`p-${i}`}>{text.slice(cur,r.start)}</span>);
-    parts.push(<mark key={`m-${i}`} className="rounded-sm bg-brass/40 px-0.5 text-ink dark:bg-brass/25 dark:text-text-primary-dark">{text.slice(r.start,r.end)}</mark>);
-    cur=r.end;
+  ranges.forEach((range, index) => {
+    if (range.start > cur) parts.push(<span key={`p-${index}`}>{text.slice(cur,range.start)}</span>);
+    parts.push(
+      <mark key={`m-${index}`} className={highlightClass(range.kind)} title={highlightTitle(range.kind, range.score ?? null)}>
+        {text.slice(range.start,range.end)}
+      </mark>
+    );
+    cur = range.end;
   });
-  if(cur<text.length)parts.push(<span key="p-last">{text.slice(cur)}</span>);
+  if (cur < text.length) parts.push(<span key="p-last">{text.slice(cur)}</span>);
   return parts;
+}
+
+function buildHighlightRanges(text: string, spans: Span[], side: 'a'|'b'): HighlightRange[] {
+  const ranges = spans.flatMap(span => {
+    const start = Math.max(0, Math.min(text.length, side === 'a' ? span.a_start : span.b_start));
+    const end = Math.max(0, Math.min(text.length, side === 'a' ? span.a_end : span.b_end));
+    return end > start ? [{start, end, kind: normalizeSpanKind(span.kind), score: span.score}] : [];
+  }).sort((a,b)=>a.start-b.start || b.end-a.end);
+
+  const merged: HighlightRange[] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length-1];
+    const shouldMerge = last && (range.start <= last.end || (range.start <= last.end + 1 && range.kind === last.kind));
+    if (!last || !shouldMerge) {
+      merged.push({...range});
+      continue;
+    }
+
+    last.end = Math.max(last.end, range.end);
+    last.kind = combineSpanKind(last.kind, range.kind);
+    if (typeof range.score === 'number') last.score = Math.max(last.score ?? 0, range.score);
+  }
+
+  return merged;
+}
+
+function summarizeHighlightRanges(ranges: HighlightRange[]) {
+  let exact = 0;
+  let semantic = 0;
+  let mixed = 0;
+  for (const range of ranges) {
+    if (range.kind === 'mixed') mixed += 1;
+    else if (range.kind === 'semantic') semantic += 1;
+    else exact += 1;
+  }
+  return { exact, semantic, mixed, total: ranges.length };
+}
+
+function combineSpanKind(left: SpanKind, right: SpanKind): SpanKind {
+  if (left === right) return left;
+  return 'mixed';
+}
+
+function summarizeSpans(spans: Span[]) {
+  let exact = 0;
+  let semantic = 0;
+  let maxSemanticScore: number | null = null;
+
+  for (const span of spans) {
+    if (normalizeSpanKind(span.kind) === 'semantic') {
+      semantic += 1;
+      if (typeof span.score === 'number') maxSemanticScore = Math.max(maxSemanticScore ?? 0, span.score);
+    } else {
+      exact += 1;
+    }
+  }
+
+  return { exact, semantic, maxSemanticScore };
+}
+
+function normalizeSpanKind(kind: string): Exclude<SpanKind, 'mixed'> {
+  return kind === 'semantic' ? 'semantic' : 'exact';
+}
+
+function highlightClass(kind: SpanKind) {
+  const classes: Record<SpanKind,string> = {
+    exact: 'rounded-sm bg-ember/45 px-0.5 text-ink ring-1 ring-ember/30 dark:bg-ember/35 dark:text-text-primary-dark',
+    semantic: 'rounded-sm bg-moss/30 px-0.5 text-ink ring-1 ring-moss/25 dark:bg-moss/45 dark:text-text-primary-dark',
+    mixed: 'rounded-sm bg-brass/45 px-0.5 text-ink ring-1 ring-brass/40 dark:bg-brass/35 dark:text-text-primary-dark',
+  };
+  return classes[kind];
+}
+
+function highlightTitle(kind: SpanKind, semanticScore: number | null) {
+  if (kind === 'exact') return 'Birebir 5+ kelime eşleşmesi';
+  const scoreText = semanticScore !== null ? ` (${formatScore(semanticScore)})` : '';
+  if (kind === 'semantic') return `Anlamsal benzerlik${scoreText}`;
+  return `Birebir + anlamsal örtüşme${scoreText}`;
 }

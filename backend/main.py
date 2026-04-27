@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from collections.abc import AsyncIterator
@@ -68,7 +70,30 @@ async def serve_frontend(path: str) -> FileResponse | dict[str, str]:
     }
 
 
+def _configure_logging() -> None:
+    raw = os.environ.get("KOPYA_TESPIT_LOG_LEVEL", "INFO")
+    level = getattr(logging, str(raw).upper(), None)
+    if not isinstance(level, int):
+        level = logging.INFO
+    fmt = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    dtf = "%Y-%m-%d %H:%M:%S"
+    if not logging.root.handlers:
+        logging.basicConfig(level=level, format=fmt, datefmt=dtf)
+    else:
+        logging.getLogger().setLevel(level)
+    logging.getLogger("backend").setLevel(level)
+    for noisy in (
+        "httpx",
+        "httpcore",
+        "sentence_transformers",
+        "torch",
+        "transformers",
+    ):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
 def main() -> None:
+    _configure_logging()
     parser = argparse.ArgumentParser()
     parser.add_argument("--dev", action="store_true")
     parser.add_argument("--host", default="127.0.0.1")

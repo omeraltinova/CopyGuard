@@ -12,9 +12,10 @@ npm --prefix frontend install
 # 2. Frontend'i build et
 npm --prefix frontend run build
 
-# 3. LLM kullanacaksan .env dosyasini olustur
+# 3. LLM (ve istege bagli model adlari) icin .env
 Copy-Item .env.example .env
-# .env icinde KOPYA_TESPIT_OPENROUTER_API_KEY degerini kendi key'inle degistir
+# KOPYA_TESPIT_OPENROUTER_API_KEY, istege bagli KOPYA_TESPIT_LLM_MODEL, KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL
+# (detay: .env.example)
 
 # 4. Calistir
 uv run python -m backend.main
@@ -117,7 +118,7 @@ Bu katman tamamen yerel calisir, API anahtari veya internet gerektirmez.
 
 - Yeni analizi baslatinca eski `similarity_pairs` kayitlarini temizler
 - Tum submission'lari okur, MinHash imzalarini deserialize eder
-- Aday ciftleri LSH ile bulur, eslesen pasajlari lokalize eder
+- Aday ciftleri ayarlardaki MinHash Jaccard esigine gore LSH ile bulur, eslesen pasajlari lokalize eder
 - Sonuclari `similarity_pairs` tablosuna yazar (50 pasaja kadar)
 - Progress takibi: 0 → 1
 
@@ -132,6 +133,7 @@ Bu katman pipeline'a baglidir:
 - Cumle segmentasyonu (`backend/ai/embeddings.py`)
 - `sentence-transformers` ile yerel embedding vektoru uretimi
 - N×M cosine similarity matrisi (`backend/ai/semantic_match.py`)
+- Ciftin embedding skoru tek bir maksimum cumle skoru degildir; tekil guclu cumle eslesmeleri belge kapsami ile agirliklandirilir
 - `embedding_chunks` tablosuna numpy vektorleri yazma
 - Semantik eslesen pasajlari `kind: "semantic"` olarak UI'a gonderme
 
@@ -139,7 +141,7 @@ Bu katman pipeline'a baglidir:
 
 **Calismasi icin gerekenler:**
 1. [OpenRouter](https://openrouter.ai/) uzerinden bir API key (sk-or-v1-...)
-2. Proje kokundeki `.env` dosyasina `KOPYA_TESPIT_OPENROUTER_API_KEY=...` yazilmasi
+2. Proje kokundeki `.env` dosyasina `KOPYA_TESPIT_OPENROUTER_API_KEY=...` (istege bagli: `KOPYA_TESPIT_LLM_MODEL`, `KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL` ve bkz. `.env.example`)
 3. Ag baglantisi (OpenRouter, OpenAI uyumlu chat-completions API saglar)
 
 Uygulanan:
@@ -147,6 +149,7 @@ Uygulanan:
 - `backend/ai/llm_judge.py` — JSON parse/validasyon ve kategori map'i
 - `backend/ai/prompts.py` — Turkce prompt sablonlari, JSON sema
 - Her supheli cift icin tek cagri: MinHash + embedding skorlariyla birlikte
+- OpenRouter `429 Too Many Requests` donerse `Retry-After` basligi dikkate alinir; `.env` uzerinden `KOPYA_TESPIT_LLM_MAX_RETRIES`, `KOPYA_TESPIT_LLM_RETRY_*` ve `KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS` ile yavaslatma ayarlanabilir
 - Kategori: `kelime_kopya` / `paraphrase` / `ortak_kaynak` / `rastlanti`
 - Anonimlestirme: prompt'a ogrenci adi/numarasi gonderilmez
 - API key yoksa LLM adimi atlanir; MinHash/embedding sonuclari yine kaydedilir

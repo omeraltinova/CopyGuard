@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,16 @@ class AppConfig(BaseSettings):
 
     app_dir: Path = Path.home() / ".kopya-tespit"
     openrouter_api_key: str | None = None
+    # İsteğe bağlı: .env üzerinden DB/UI ayarlarının üzerine yazılır (kilitlenir)
+    llm_model: str | None = None
+    llm_api_base: str | None = None
+    llm_max_tokens: int | None = None
+    llm_temperature: float | None = None
+    llm_max_retries: int | None = None
+    llm_retry_base_seconds: float | None = None
+    llm_retry_max_seconds: float | None = None
+    llm_request_delay_seconds: float | None = None
+    embedding_local_model: str | None = None
 
     @property
     def database_path(self) -> Path:
@@ -67,6 +78,55 @@ class AppConfig(BaseSettings):
                 json.dumps(DEFAULT_SETTINGS, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+
+
+def merge_stored_with_defaults(stored: dict[str, Any]) -> dict[str, Any]:
+    out = deepcopy(DEFAULT_SETTINGS)
+    for section in ("llm", "embedding", "thresholds"):
+        if section in stored and isinstance(stored[section], dict):
+            out[section] = {**out[section], **stored[section]}  # type: ignore[assignment]
+    return out
+
+
+def apply_env_to_merged(merged: dict[str, Any]) -> dict[str, Any]:
+    out = deepcopy(merged)
+    c = get_config()
+    if c.llm_model is not None:
+        out.setdefault("llm", {})["model"] = c.llm_model
+    if c.llm_api_base is not None:
+        out.setdefault("llm", {})["api_base"] = c.llm_api_base
+    if c.llm_max_tokens is not None:
+        out.setdefault("llm", {})["max_tokens"] = c.llm_max_tokens
+    if c.llm_temperature is not None:
+        out.setdefault("llm", {})["temperature"] = c.llm_temperature
+    if c.embedding_local_model is not None:
+        out.setdefault("embedding", {})["local_model"] = c.embedding_local_model
+    return out
+
+
+def resolve_settings_effective(stored: dict[str, Any]) -> dict[str, Any]:
+    return apply_env_to_merged(merge_stored_with_defaults(stored))
+
+
+def strip_incoming_respecting_env_locks(
+    section: str, incoming: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    if incoming is None or not isinstance(incoming, dict):
+        return None
+    c = get_config()
+    d: dict[str, Any] = {k: v for k, v in incoming.items() if not (section == "llm" and k == "api_key")}
+    if section == "llm":
+        if c.llm_model is not None:
+            d.pop("model", None)
+        if c.llm_api_base is not None:
+            d.pop("api_base", None)
+        if c.llm_max_tokens is not None:
+            d.pop("max_tokens", None)
+        if c.llm_temperature is not None:
+            d.pop("temperature", None)
+    elif section == "embedding" and c.embedding_local_model is not None:
+        d.pop("local_model", None)
+    return d
 
 
 @lru_cache

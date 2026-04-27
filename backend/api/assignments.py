@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import shutil
 from asyncio import to_thread
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -18,8 +20,14 @@ from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text
 from backend.core.minhash import create_minhash, serialize_minhash
 from backend.core.normalize import normalize_text
 from backend.core.shingling import word_shingles
-from backend.db.models import Assignment, SimilarityPair, Submission
+from backend.db.models import Assignment, EmbeddingChunk, SimilarityPair, Submission
 from backend.db.session import get_session
+from backend.pipeline.events import (
+    format_sse,
+    publish_assignment_event,
+    subscribe_assignment_events,
+    unsubscribe_assignment_events,
+)
 from backend.pipeline.orchestrator import run_analysis
 
 router = APIRouter(prefix="/api/assignments", tags=["assignments"])
@@ -162,8 +170,75 @@ async def analyze_assignment(
     assignment.status = "analyzing"
     assignment.progress = 0.0
     await session.commit()
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
     background_tasks.add_task(run_analysis, assignment_id)
     return {"status": "analyzing", "assignment_id": assignment_id}
+
+
+@router.post("/{assignment_id}/reset-analysis")
+async def reset_assignment_analysis(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+
+    submission_ids = (
+        await session.scalars(select(Submission.id).where(Submission.assignment_id == assignment_id))
+    ).all()
+    await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
+    if submission_ids:
+        await session.execute(delete(EmbeddingChunk).where(EmbeddingChunk.submission_id.in_(submission_ids)))
+
+    assignment.status = "draft"
+    assignment.progress = 0.0
+    assignment.analyzed_at = None
+    await session.commit()
+    await session.refresh(assignment)
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+    return serialize_assignment(
+        assignment,
+        submission_count=len(submission_ids),
+        pair_count=0,
+    )
+
+
+@router.get("/{assignment_id}/events")
+async def stream_assignment_events(
+    assignment_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> StreamingResponse:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+
+    initial = _assignment_status_payload(assignment)
+
+    async def event_stream():
+        queue = subscribe_assignment_events(assignment_id)
+        try:
+            yield format_sse("status", initial)
+            while not await request.is_disconnected():
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=25.0)
+                except TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                yield format_sse("status", event)
+        finally:
+            unsubscribe_assignment_events(assignment_id, queue)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/{assignment_id}/status")
@@ -194,6 +269,15 @@ async def list_assignment_pairs(assignment_id: str, session: AsyncSession = Depe
         )
     ).all()
     return [serialize_pair(pair) for pair in pairs]
+
+
+def _assignment_status_payload(assignment: Assignment) -> dict:
+    return {
+        "id": assignment.id,
+        "status": assignment.status,
+        "progress": assignment.progress,
+        "analyzed_at": assignment.analyzed_at.isoformat() if assignment.analyzed_at else None,
+    }
 
 
 def _safe_filename(filename: str) -> str:

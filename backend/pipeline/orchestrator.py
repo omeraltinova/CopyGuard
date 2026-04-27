@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from asyncio import sleep, to_thread
 from datetime import datetime, timezone
@@ -14,25 +15,57 @@ from backend.ai.embeddings import (
     serialize_vector,
     split_sentences,
 )
-from backend.ai.llm_client import LLMRateLimitError, llm_config_from_settings
-from backend.ai.llm_judge import judge_pair
+from backend.ai.llm_client import LLMProviderError, LLMRateLimitError, llm_config_from_settings
+from backend.ai.llm_judge import LLMEvidence, judge_full_pair, judge_pair
 from backend.ai.semantic_match import find_semantic_matches
 from backend.config import get_config, resolve_settings_effective
 from backend.core.matcher import find_matching_spans
 from backend.core.minhash import deserialize_minhash, find_candidate_pairs
-from backend.db.models import Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
+from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
 from backend.db.session import get_session_factory
 from backend.pipeline.events import publish_assignment_event
 
 _log = logging.getLogger(__name__)
 
 
-async def run_analysis(assignment_id: str) -> None:
+async def run_analysis_batch(assignment_id: str, run_requests: list[tuple[str, str]]) -> None:
+    if not run_requests:
+        return
+
+    any_completed = False
+    for mode, run_id in run_requests:
+        any_completed = await run_analysis(
+            assignment_id,
+            mode=mode,
+            run_id=run_id,
+            finalize_assignment=False,
+        ) or any_completed
+
     session_factory = get_session_factory()
     async with session_factory() as session:
         assignment = await session.get(Assignment, assignment_id)
         if assignment is None:
             return
+        assignment.status = "completed" if any_completed else "failed"
+        assignment.progress = 1.0 if any_completed else 0.0
+        if any_completed:
+            assignment.analyzed_at = datetime.now(timezone.utc)
+        await session.commit()
+        publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+
+
+async def run_analysis(
+    assignment_id: str,
+    mode: str = "hybrid",
+    run_id: str | None = None,
+    finalize_assignment: bool = True,
+) -> bool:
+    analysis_mode = _normalize_analysis_mode(mode)
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        assignment = await session.get(Assignment, assignment_id)
+        if assignment is None:
+            return False
 
         assignment.status = "analyzing"
         assignment.progress = 0.05
@@ -44,7 +77,22 @@ async def run_analysis(assignment_id: str) -> None:
             assignment_id,
         )
 
+        run: AnalysisRun | None = None
+        _run_id: str | None = None
         try:
+            settings = await _load_settings(session)
+            effective = resolve_settings_effective(settings)
+            llm_config = llm_config_from_settings(settings)
+            run = await _prepare_run(
+                session=session,
+                assignment_id=assignment_id,
+                mode=analysis_mode,
+                run_id=run_id,
+                effective=effective,
+                model=llm_config.model,
+            )
+            _run_id = run.id
+
             submissions = (
                 await session.scalars(
                     select(Submission)
@@ -53,8 +101,26 @@ async def run_analysis(assignment_id: str) -> None:
                 )
             ).all()
 
-            await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
-            await session.commit()
+            if len(submissions) < 2:
+                _log.info("Gönderi yetersiz (<2), analiz tamamlandı (hızlı çıkış).")
+                await _finish_run(session, run, status="completed", progress=1.0, pair_count=0)
+                await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
+                return True
+
+            if analysis_mode == "full_ai":
+                completed = await _run_full_ai_analysis(
+                    session=session,
+                    assignment=assignment,
+                    assignment_id=assignment_id,
+                    run=run,
+                    submissions=submissions,
+                    settings=settings,
+                    effective=effective,
+                )
+                if not completed:
+                    return False
+                await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
+                return True
 
             signatures = {
                 submission.id: deserialize_minhash(submission.minhash_signature)
@@ -65,15 +131,10 @@ async def run_analysis(assignment_id: str) -> None:
 
             if len(signatures) < 2:
                 _log.info("Gönderi/MinHash yetersiz (<2 imza), analiz tamamlandı (hızlı çıkış).")
-                assignment.status = "completed"
-                assignment.progress = 1.0
-                assignment.analyzed_at = datetime.now(timezone.utc)
-                await session.commit()
-                publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
-                return
+                await _finish_run(session, run, status="completed", progress=1.0, pair_count=0)
+                await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
+                return True
 
-            settings = await _load_settings(session)
-            effective = resolve_settings_effective(settings)
             thresholds = effective.get("thresholds", {})
             minhash_threshold = _bounded_float(thresholds.get("minhash_jaccard", 0.3), 0.3)
             embedding_threshold = float(thresholds.get("embedding_cosine", 0.85))
@@ -103,7 +164,6 @@ async def run_analysis(assignment_id: str) -> None:
                 minhash_lsh_threshold,
                 minhash_threshold,
             )
-            llm_config = llm_config_from_settings(settings)
             can_llm = bool(llm_config.api_key)
             if not can_llm:
                 _log.info("LLM katmanı: API anahtarı yok (OpenRouter) — sadece MinHash + embedding.")
@@ -153,6 +213,7 @@ async def run_analysis(assignment_id: str) -> None:
             )
             _progress_log_step = max(1, total // 4)
             llm_disabled_by_rate_limit = False
+            llm_disabled_by_provider_error = False
             last_llm_finished_at = 0.0
             await session.refresh(assignment)
             if assignment.status != "analyzing":
@@ -161,7 +222,8 @@ async def run_analysis(assignment_id: str) -> None:
                     assignment_id,
                     assignment.status,
                 )
-                return
+                await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+                return False
 
             for index, pair_key in enumerate(sorted(pair_keys), start=1):
                 await session.refresh(assignment)
@@ -173,7 +235,8 @@ async def run_analysis(assignment_id: str) -> None:
                         index,
                         total,
                     )
-                    return
+                    await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+                    return False
 
                 submission_a = submission_map[pair_key[0]]
                 submission_b = submission_map[pair_key[1]]
@@ -187,6 +250,7 @@ async def run_analysis(assignment_id: str) -> None:
                 pair = SimilarityPair(
                     id=str(uuid4()),
                     assignment_id=assignment_id,
+                    run_id=run.id,
                     submission_a_id=submission_a.id,
                     submission_b_id=submission_b.id,
                     minhash_score=minhash_score,
@@ -198,7 +262,7 @@ async def run_analysis(assignment_id: str) -> None:
                 )
 
                 if _should_call_llm(
-                    can_llm and not llm_disabled_by_rate_limit,
+                    can_llm and not llm_disabled_by_rate_limit and not llm_disabled_by_provider_error,
                     minhash_score,
                     embedding_score,
                     llm_trigger_minhash,
@@ -242,6 +306,13 @@ async def run_analysis(assignment_id: str) -> None:
                             "çağrıları atlanacak, çiftler MinHash/embedding ile kaydedilecek.",
                             exc_info=True,
                         )
+                    except LLMProviderError:
+                        llm_disabled_by_provider_error = True
+                        _log.warning(
+                            "OpenRouter istemci/ödeme hatası verdi; bu hibrit analizde kalan LLM "
+                            "çağrıları atlanacak, lokal skorlar kaydedilecek.",
+                            exc_info=True,
+                        )
                     except Exception:
                         _log.warning("LLM çağrısı başarısız (çift yine de kaydedilir).", exc_info=True)
                     finally:
@@ -249,25 +320,236 @@ async def run_analysis(assignment_id: str) -> None:
 
                 session.add(pair)
                 new_p = min(0.95, 0.1 + 0.85 * (index / total))
+                run.progress = new_p
+                run.pair_count = index
                 assignment.progress = new_p
                 await session.commit()
                 publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
                 if index in (1, total) or (total > 1 and index % _progress_log_step == 0):
                     _log.info("İlerleme: %d/%d adım, progress=%.0f%%", index, total, new_p * 100)
 
-            assignment.status = "completed"
-            assignment.progress = 1.0
-            assignment.analyzed_at = datetime.now(timezone.utc)
-            await session.commit()
-            publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+            await _finish_run(session, run, status="completed", progress=1.0, pair_count=len(pair_keys))
+            await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
             _log.info("Analiz bitti: assignment_id=%s", assignment_id)
-        except Exception:
-            _log.exception("Analiz başarısız: assignment_id=%s", assignment_id)
-            assignment.status = "failed"
-            assignment.progress = 0.0
-            await session.commit()
-            publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
-            raise
+            return True
+        except Exception as exc:
+            error = _friendly_error_message(exc)
+            _log.exception("Analiz başarısız: assignment_id=%s (%s)", assignment_id, error)
+            await session.rollback()
+            assignment = await session.get(Assignment, assignment_id)
+            if _run_id is not None:
+                run = await session.get(AnalysisRun, _run_id)
+                if run is not None:
+                    await _finish_run(session, run, status="failed", progress=run.progress, error_message=error)
+            if assignment is not None and finalize_assignment:
+                assignment.status = "failed"
+                assignment.progress = 0.0
+                await session.commit()
+                publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+            return False
+
+
+async def _run_full_ai_analysis(
+    *,
+    session,
+    assignment: Assignment,
+    assignment_id: str,
+    run: AnalysisRun,
+    submissions: list[Submission],
+    settings: dict,
+    effective: dict,
+) -> bool:
+    llm_config = llm_config_from_settings(settings)
+    if not llm_config.api_key:
+        raise RuntimeError("Tam AI analizi için OpenRouter API key gerekli.")
+
+    max_chars = _positive_int(
+        effective.get("llm", {}).get("full_ai_max_chars_per_submission"),
+        default=12000,
+    )
+    pair_keys = [
+        (submission_a.id, submission_b.id)
+        for index, submission_a in enumerate(submissions)
+        for submission_b in submissions[index + 1 :]
+    ]
+    submission_map = {submission.id: submission for submission in submissions}
+    total = max(len(pair_keys), 1)
+    progress_log_step = max(1, total // 4)
+    last_llm_finished_at = 0.0
+
+    _log.info(
+        "Tam AI analizi başladı: %d dosya, %d çift doğrudan OpenRouter ile karşılaştırılacak "
+        "(metin limiti: dosya başına %d karakter).",
+        len(submissions),
+        len(pair_keys),
+        max_chars,
+    )
+
+    assignment.progress = 0.05
+    await session.commit()
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+
+    for index, pair_key in enumerate(pair_keys, start=1):
+        await session.refresh(assignment)
+        if assignment.status != "analyzing":
+            _log.info(
+                "Tam AI analizi iptal edildi/sıfırlandı: assignment_id=%s status=%s (%d/%d öncesi)",
+                assignment_id,
+                assignment.status,
+                index,
+                total,
+            )
+            await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+            return False
+
+        submission_a = submission_map[pair_key[0]]
+        submission_b = submission_map[pair_key[1]]
+        text_a, a_truncated = _truncate_for_full_ai(submission_a.extracted_text, max_chars)
+        text_b, b_truncated = _truncate_for_full_ai(submission_b.extracted_text, max_chars)
+        _log.info(
+            "Tam AI: çift %d/%d (öğr. A=%s, B=%s)",
+            index,
+            total,
+            submission_a.student_name,
+            submission_b.student_name,
+        )
+
+        if llm_config.request_delay_seconds > 0 and last_llm_finished_at > 0:
+            elapsed = time.perf_counter() - last_llm_finished_at
+            wait_seconds = llm_config.request_delay_seconds - elapsed
+            if wait_seconds > 0:
+                await sleep(wait_seconds)
+
+        try:
+            llm_result = await judge_full_pair(
+                name_a="Submission A",
+                text_a=text_a,
+                a_truncated=a_truncated,
+                name_b="Submission B",
+                text_b=text_b,
+                b_truncated=b_truncated,
+                config=llm_config,
+            )
+        except (LLMProviderError, LLMRateLimitError) as llm_exc:
+            _log.error(
+                "Tam AI analizi LLM hatası nedeniyle durduruluyor (çift %d/%d): %s",
+                index,
+                total,
+                llm_exc,
+            )
+            await _finish_run(session, run, status="failed", progress=run.progress, error_message=str(llm_exc))
+            return False
+        last_llm_finished_at = time.perf_counter()
+
+        spans = _spans_from_llm_evidence(
+            submission_a.extracted_text,
+            submission_b.extracted_text,
+            llm_result.evidence,
+        )
+        pair = SimilarityPair(
+            id=str(uuid4()),
+            assignment_id=assignment_id,
+            run_id=run.id,
+            submission_a_id=submission_a.id,
+            submission_b_id=submission_b.id,
+            minhash_score=None,
+            embedding_score=None,
+            matched_spans=json.dumps(spans, ensure_ascii=False),
+            reviewed=False,
+            flagged=_is_llm_suspicious(llm_result.category, llm_result.confidence),
+            llm_category=llm_result.category,
+            llm_confidence=llm_result.confidence,
+            llm_explanation=llm_result.explanation,
+        )
+        session.add(pair)
+
+        new_progress = min(0.95, 0.05 + 0.9 * (index / total))
+        run.progress = new_progress
+        run.pair_count = index
+        assignment.progress = new_progress
+        await session.commit()
+        publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+        if index in (1, total) or (total > 1 and index % progress_log_step == 0):
+            _log.info("Tam AI ilerleme: %d/%d çift, progress=%.0f%%", index, total, new_progress * 100)
+
+    await _finish_run(session, run, status="completed", progress=1.0, pair_count=len(pair_keys))
+    _log.info("Tam AI analizi bitti: assignment_id=%s", assignment_id)
+    return True
+
+
+async def _prepare_run(
+    *,
+    session,
+    assignment_id: str,
+    mode: str,
+    run_id: str | None,
+    effective: dict,
+    model: str,
+) -> AnalysisRun:
+    run = await session.get(AnalysisRun, run_id) if run_id else None
+    if run is None:
+        run = AnalysisRun(
+            id=run_id or str(uuid4()),
+            assignment_id=assignment_id,
+            mode=mode,
+        )
+        session.add(run)
+
+    run.mode = mode
+    run.status = "running"
+    run.progress = 0.05
+    run.model = model
+    run.settings_snapshot = json.dumps(effective, ensure_ascii=False)
+    run.error_message = None
+    run.pair_count = 0
+    run.started_at = datetime.now(timezone.utc)
+    run.completed_at = None
+    await session.execute(delete(SimilarityPair).where(SimilarityPair.run_id == run.id))
+    await session.commit()
+    return run
+
+
+async def _finish_run(
+    session,
+    run: AnalysisRun,
+    *,
+    status: str,
+    progress: float,
+    pair_count: int | None = None,
+    error_message: str | None = None,
+) -> None:
+    run.status = status
+    run.progress = progress
+    if pair_count is not None:
+        run.pair_count = pair_count
+    run.error_message = error_message
+    run.completed_at = datetime.now(timezone.utc)
+    await session.commit()
+
+
+async def _finalize_assignment_if_needed(
+    session,
+    assignment: Assignment,
+    completed: bool,
+    finalize_assignment: bool,
+) -> None:
+    if not finalize_assignment:
+        return
+    assignment.status = "completed" if completed else "failed"
+    assignment.progress = 1.0 if completed else 0.0
+    if completed:
+        assignment.analyzed_at = datetime.now(timezone.utc)
+    await session.commit()
+    publish_assignment_event(assignment.id, _assignment_status_payload(assignment))
+
+
+def _friendly_error_message(exc: Exception) -> str:
+    if isinstance(exc, LLMProviderError):
+        return str(exc)
+    if isinstance(exc, LLMRateLimitError):
+        return "OpenRouter rate limiti aşıldı; daha sonra tekrar deneyin veya çağrı aralığını artırın."
+    message = str(exc).strip()
+    return message or "Analiz beklenmeyen bir hata nedeniyle tamamlanamadı."
 
 
 def _pair_key(left: str, right: str) -> tuple[str, str]:
@@ -376,6 +658,94 @@ def _bounded_float(value, default: float) -> float:
     except (TypeError, ValueError):
         parsed = default
     return max(0.0, min(1.0, parsed))
+
+
+def _normalize_analysis_mode(mode: str) -> str:
+    return "full_ai" if mode == "full_ai" else "hybrid"
+
+
+def _positive_int(value, default: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(1000, parsed)
+
+
+def _truncate_for_full_ai(text: str, max_chars: int) -> tuple[str, bool]:
+    cleaned = (text or "").strip()
+    if len(cleaned) <= max_chars:
+        return cleaned, False
+
+    marker = "\n\n[... METIN KISALTILDI: bas ve son kisim birlikte gonderildi ...]\n\n"
+    available = max(1000, max_chars - len(marker))
+    head = int(available * 0.65)
+    tail = available - head
+    return f"{cleaned[:head]}{marker}{cleaned[-tail:]}", True
+
+
+def _spans_from_llm_evidence(
+    text_a: str,
+    text_b: str,
+    evidence: tuple[LLMEvidence, ...],
+    max_spans: int = 24,
+) -> list[dict[str, int | str | float]]:
+    spans: list[dict[str, int | str | float]] = []
+    seen: set[tuple[int, int, int, int, str]] = set()
+    for item in evidence:
+        if len(spans) >= max_spans:
+            break
+        a_location = _locate_excerpt(text_a, item.text_a)
+        b_location = _locate_excerpt(text_b, item.text_b)
+        if a_location is None or b_location is None:
+            continue
+        kind = item.kind if item.kind in {"exact", "semantic", "mixed"} else "semantic"
+        key = (*a_location, *b_location, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        spans.append(
+            {
+                "a_start": a_location[0],
+                "a_end": a_location[1],
+                "b_start": b_location[0],
+                "b_end": b_location[1],
+                "kind": kind,
+            }
+        )
+    return spans
+
+
+def _locate_excerpt(text: str, excerpt: str) -> tuple[int, int] | None:
+    needle = _clean_excerpt(excerpt)
+    if len(needle) < 12:
+        return None
+
+    index = text.find(needle)
+    if index >= 0:
+        return index, index + len(needle)
+
+    lower_index = text.lower().find(needle.lower())
+    if lower_index >= 0:
+        return lower_index, lower_index + len(needle)
+
+    tokens = [token for token in re.split(r"\s+", needle) if token]
+    if len(tokens) < 3:
+        return None
+
+    pattern = r"\s+".join(re.escape(token) for token in tokens[:80])
+    match = re.search(pattern, text, flags=re.IGNORECASE)
+    if match:
+        return match.start(), match.end()
+    return None
+
+
+def _clean_excerpt(excerpt: str) -> str:
+    return re.sub(r"\s+", " ", excerpt).strip(" \t\r\n\"'“”‘’")
+
+
+def _is_llm_suspicious(category: str, confidence: float) -> bool:
+    return category == "kelime_kopya" or (category == "paraphrase" and confidence >= 0.6)
 
 
 def _context_text(text: str, spans: list[dict], side: str, radius: int = 200, max_chars: int = 3000) -> str:

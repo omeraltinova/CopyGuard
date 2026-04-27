@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from backend.ai import llm_client
-from backend.ai.llm_client import LLMConfig, LLMRateLimitError, OpenRouterClient
+from backend.ai.llm_client import LLMConfig, LLMProviderError, LLMRateLimitError, OpenRouterClient
 
 
 async def test_chat_json_retries_429_using_backoff(monkeypatch) -> None:
@@ -53,3 +53,19 @@ async def test_chat_json_raises_rate_limit_when_retries_exhausted() -> None:
 
     with pytest.raises(LLMRateLimitError):
         await client.chat_json([{"role": "user", "content": "json"}])
+
+
+async def test_chat_json_raises_clear_payment_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(402, text="credits required", request=request)
+
+    client = OpenRouterClient(
+        LLMConfig(model="test/model", api_key="sk-or-v1-test", max_retries=3),
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(LLMProviderError) as exc:
+        await client.chat_json([{"role": "user", "content": "json"}])
+
+    assert exc.value.status_code == 402
+    assert "ödeme/kredi" in str(exc.value)

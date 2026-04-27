@@ -39,8 +39,8 @@ Tarayicidan ac: **http://127.0.0.1:8000**
 | **Ayarlar** | DB | Calisiyor | `~/.kopya-tespit/config.json`, API'den okunabilir/yazilabilir |
 | **Ders/Ödev CRUD** | API | Calisiyor | Tum endpoint'ler aktif |
 | **Dosya Yukleme** | API | Calisiyor | Multipart upload, MinHash imzasi otomatik hesaplaniyor |
-| **Analiz Pipeline** | Pipeline | Calisiyor | MinHash + LSH aday cift bulma, `similarity_pairs` tablosuna yazma |
-| **Status Polling** | API | Calisiyor | `/api/assignments/{id}/status` progress takibi |
+| **Analiz Pipeline** | Pipeline | Calisiyor | Hibrit mod: MinHash + embedding aday cift bulma; Tam AI mod: tum ciftleri OpenRouter ile karsilastirma |
+| **Canli Status** | API | Calisiyor | `/api/assignments/{id}/events` SSE progress takibi, `/status` tekil sorgu |
 | **Web UI** | Frontend | Calisiyor | Dashboard, sidebar, upload, compare, koyu tema, settings modal |
 | **Embedding Layer** | AI | Calisiyor | Yerel sentence-transformers, cumle embedding'i, cosine similarity |
 | **LLM Judge** | AI | Calisiyor | OpenRouter (httpx) uzerinden JSON cikti; API key yoksa atlanir |
@@ -120,7 +120,7 @@ Bu katman tamamen yerel calisir, API anahtari veya internet gerektirmez.
 - Tum submission'lari okur, MinHash imzalarini deserialize eder
 - Aday ciftleri ayarlardaki MinHash Jaccard esigine gore LSH ile bulur, eslesen pasajlari lokalize eder
 - Sonuclari `similarity_pairs` tablosuna yazar (50 pasaja kadar)
-- Progress takibi: 0 → 1
+- Progress takibi: backend ilerledikce SSE ile UI'a iletilir
 
 ### 3. Embedding Layer (Katman 3)
 
@@ -148,8 +148,14 @@ Uygulanan:
 - `backend/ai/llm_client.py` — OpenRouter chat-completions client (httpx)
 - `backend/ai/llm_judge.py` — JSON parse/validasyon ve kategori map'i
 - `backend/ai/prompts.py` — Turkce prompt sablonlari, JSON sema
-- Her supheli cift icin tek cagri: MinHash + embedding skorlariyla birlikte
+- Hibrit modda her supheli cift icin tek cagri: MinHash + embedding skorlariyla birlikte
+- Tam AI modda her dosya cifti dogrudan OpenRouter'a gonderilir; MinHash/embedding aday filtresi kullanilmaz
+- "Ikisini karsilastir" modu Hibrit ve Tam AI icin iki ayri run kaydi olusturur; UI farkli karar verilen ciftleri gosterir
+- Her analiz run'i ayri saklanir; farkli modeller/zamanlar arasindaki sonuc degisimleri sonradan incelenebilir
+- Tam AI modu `kanitlar` listesindeki AI alintilarini metinde bulup UI'da isaretlemeye calisir
+- Tam AI metin limiti `full_ai_max_chars_per_submission` ayari veya `KOPYA_TESPIT_LLM_FULL_AI_MAX_CHARS_PER_SUBMISSION` ile degisir
 - OpenRouter `429 Too Many Requests` donerse `Retry-After` basligi dikkate alinir; `.env` uzerinden `KOPYA_TESPIT_LLM_MAX_RETRIES`, `KOPYA_TESPIT_LLM_RETRY_*` ve `KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS` ile yavaslatma ayarlanabilir
+- OpenRouter `402 Payment Required` donerse run basarisiz olarak kaydedilir; bu genellikle hesap bakiyesi/kredi/model ucreti sorunudur
 - Kategori: `kelime_kopya` / `paraphrase` / `ortak_kaynak` / `rastlanti`
 - Anonimlestirme: prompt'a ogrenci adi/numarasi gonderilmez
 - API key yoksa LLM adimi atlanir; MinHash/embedding sonuclari yine kaydedilir
@@ -186,15 +192,16 @@ Uygulanan:
 1. **Ders olustur:** Sol menude "Dersler" yanindaki `+` butonu
 2. **Odev olustur:** Secili ders altinda "Odevler" yanindaki `+` butonu
 3. **Dosya yukle:** `.docx` veya `.pdf` dosyalarini surukle birak veya sec
-4. **Analizi baslat:** En az 2 dosya yuklendikten sonra "Analizi baslat" butonu
-5. **Sonuclari gor:** "Supheli ciftler" listesinde cikan eslesmeleri incele
-6. **Karsilastir:** `Incele` butonuyla iki metni yan yana ac, eslesen pasajlari gor
-7. **Isaretle:** `Flag` / `Incelendi` butonlariyla durum guncelle
+4. **Analiz modu sec:** "Hibrit hizli", "Tam AI" veya "Ikisini karsilastir" secenegini belirle
+5. **Analizi baslat:** En az 2 dosya yuklendikten sonra "Analizi baslat" butonu
+6. **Sonuclari gor:** "Supheli ciftler" listesinde cikan eslesmeleri incele
+7. **Karsilastir:** `Incele` butonuyla iki metni yan yana ac, eslesen pasajlari gor
+8. **Isaretle:** `Flag` / `Incelendi` butonlariyla durum guncelle
 
 ### Ayarlar
 
 Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
-- **LLM Saglayici (OpenRouter):** Model adi, API base, env key durumu, max token, temperature
+- **LLM Saglayici (OpenRouter):** Model adi, API base, env key durumu, max token, temperature, Tam AI karakter limiti
 - **Embedding:** Yerel `sentence-transformers` modeli
 - **Esik Degerleri:** 4 adet threshold slider'i (MinHash, Embedding, LLM tetikleme)
 
@@ -216,8 +223,12 @@ Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
 | DELETE | `/api/assignments/{id}` | Odev sil (dosyalar dahil) |
 | POST | `/api/assignments/{id}/submissions` | Dosya yukle (multipart) |
 | DELETE | `/api/submissions/{id}` | Dosya sil |
-| POST | `/api/assignments/{id}/analyze` | Analiz baslat (arka planda) |
+| POST | `/api/assignments/{id}/analyze` | Analiz baslat (arka planda); body: `{"mode":"hybrid"}`, `{"mode":"full_ai"}` veya `{"mode":"both"}` |
+| POST | `/api/assignments/{id}/reset-analysis` | Analiz sonucunu sifirla, yuklenen dosyalari koru |
+| GET | `/api/assignments/{id}/events` | SSE canli analiz durumu |
 | GET | `/api/assignments/{id}/status` | Analiz durumu + progress |
+| GET | `/api/assignments/{id}/runs` | Analiz run gecmisi |
+| GET | `/api/assignments/{id}/runs/compare` | Son Hibrit ve son Tam AI runlarini karsilastir |
 | GET | `/api/assignments/{id}/pairs` | Supheli cift listesi |
 | GET | `/api/pairs/{id}` | Cift detayi + tam metin |
 | PATCH | `/api/pairs/{id}` | reviewed/flagged guncelle |

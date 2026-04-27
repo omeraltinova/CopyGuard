@@ -126,5 +126,8 @@ def _with_secret_status(effective: dict) -> dict:
     llm["api_base_source"] = "env" if cfg.llm_api_base is not None else "database"
     llm["max_tokens_source"] = "env" if cfg.llm_max_tokens is not None else "database"
     llm["temperature_source"] = "env" if cfg.llm_temperature is not None else "database"
+    llm["full_ai_max_chars_per_submission_source"] = (
+        "env" if cfg.llm_full_ai_max_chars_per_submission is not None else "database"
+    )
     emb["local_model_source"] = "env" if cfg.embedding_local_model is not None else "database"
     return masked

@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from backend.db.models import Assignment, Course, Setting, SimilarityPair, Submission
+from backend.db.models import AnalysisRun, Assignment, Course, Setting, SimilarityPair, Submission
 
 
 def iso(value: datetime | None) -> str | None:
@@ -26,6 +26,7 @@ def serialize_assignment(
     assignment: Assignment,
     submission_count: int = 0,
     pair_count: int = 0,
+    run_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "id": assignment.id,
@@ -38,6 +39,7 @@ def serialize_assignment(
         "analyzed_at": iso(assignment.analyzed_at),
         "submission_count": submission_count,
         "pair_count": pair_count,
+        "run_count": run_count,
     }
 
 
@@ -56,6 +58,7 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
     return {
         "id": pair.id,
         "assignment_id": pair.assignment_id,
+        "run_id": pair.run_id,
         "submission_a_id": pair.submission_a_id,
         "submission_b_id": pair.submission_b_id,
         "submission_a_name": pair.submission_a.student_name if pair.submission_a else None,
@@ -70,6 +73,22 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "matched_spans": json.loads(pair.matched_spans or "[]"),
         "reviewed": pair.reviewed,
         "flagged": pair.flagged,
+    }
+
+
+def serialize_analysis_run(run: AnalysisRun) -> dict[str, Any]:
+    return {
+        "id": run.id,
+        "assignment_id": run.assignment_id,
+        "mode": run.mode,
+        "status": run.status,
+        "progress": run.progress,
+        "model": run.model,
+        "error_message": run.error_message,
+        "pair_count": run.pair_count,
+        "created_at": iso(run.created_at),
+        "started_at": iso(run.started_at),
+        "completed_at": iso(run.completed_at),
     }
 
 

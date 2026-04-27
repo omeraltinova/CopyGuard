@@ -31,6 +31,13 @@ class LLMConfigurationError(RuntimeError):
     pass
 
 
+class LLMProviderError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None, response_text: str | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.response_text = response_text
+
+
 class LLMRateLimitError(RuntimeError):
     def __init__(self, message: str, retry_after_seconds: float | None = None) -> None:
         super().__init__(message)
@@ -80,15 +87,28 @@ class OpenRouterClient:
                             "OpenRouter rate limit aşımı (429 Too Many Requests).",
                             retry_after_seconds=retry_after,
                         )
+                    if 400 <= response.status_code < 500:
+                        _log.error(
+                            "OpenRouter %d hatası | model=%s | key=%s... | body=%s",
+                            response.status_code,
+                            self.config.model,
+                            (self.config.api_key or "")[:12],
+                            response.text[:500],
+                        )
+                        raise LLMProviderError(
+                            _client_error_message(response),
+                            status_code=response.status_code,
+                            response_text=response.text[:1000],
+                        )
                     if response.status_code >= 500:
-                        response.raise_for_status()
-                    if response.status_code >= 400:
                         response.raise_for_status()
                     data = response.json()
                     return str(data["choices"][0]["message"]["content"])
                 except LLMRateLimitError as exc:
                     last_error = exc
                     retryable = True
+                except LLMProviderError as exc:
+                    last_error = exc
                 except (httpx.TimeoutException, httpx.RequestError) as exc:
                     last_error = exc
                     retryable = True
@@ -116,6 +136,8 @@ class OpenRouterClient:
                 "OpenRouter rate limiti aşıldı; tekrar denemeler tükendi.",
                 retry_after_seconds=last_error.retry_after_seconds,
             ) from last_error
+        if isinstance(last_error, LLMProviderError):
+            raise last_error
         raise RuntimeError("OpenRouter çağrısı başarısız oldu.") from last_error
 
 
@@ -198,6 +220,18 @@ def _retry_delay_seconds(config: LLMConfig, attempt: int, error: Exception | Non
     if isinstance(error, LLMRateLimitError) and error.retry_after_seconds is not None:
         return min(max_delay, max(base_delay, error.retry_after_seconds))
     return base_delay
+
+
+def _client_error_message(response: httpx.Response) -> str:
+    if response.status_code == 401:
+        return "OpenRouter API key geçersiz veya yetkisiz (401)."
+    if response.status_code == 402:
+        return "OpenRouter ödeme/kredi hatası (402). Hesap bakiyesini veya model ücretini kontrol edin."
+    if response.status_code == 403:
+        return "OpenRouter erişim hatası (403). API key veya model erişimini kontrol edin."
+    if response.status_code == 404:
+        return "OpenRouter modeli veya endpoint bulunamadı (404). Model adını kontrol edin."
+    return f"OpenRouter istemci hatası ({response.status_code})."
 
 
 def _int_setting(value: Any, default: int) -> int:

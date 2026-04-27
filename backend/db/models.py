@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, String, Text, func
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -45,6 +45,34 @@ class Assignment(Base):
     )
     similarity_pairs: Mapped[list[SimilarityPair]] = relationship(
         back_populates="assignment",
+        cascade="all, delete-orphan",
+    )
+    analysis_runs: Mapped[list[AnalysisRun]] = relationship(
+        back_populates="assignment",
+        cascade="all, delete-orphan",
+    )
+
+
+class AnalysisRun(Base):
+    __tablename__ = "analysis_runs"
+    __table_args__ = (Index("ix_analysis_runs_assignment_created", "assignment_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.id"))
+    mode: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default="queued")
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    settings_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pair_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    assignment: Mapped[Assignment] = relationship(back_populates="analysis_runs")
+    similarity_pairs: Mapped[list[SimilarityPair]] = relationship(
+        back_populates="analysis_run",
         cascade="all, delete-orphan",
     )
 
@@ -97,6 +125,7 @@ class SimilarityPair(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.id"))
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("analysis_runs.id"), nullable=True)
     submission_a_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
     submission_b_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
     minhash_score: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -109,6 +138,7 @@ class SimilarityPair(Base):
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)
 
     assignment: Mapped[Assignment] = relationship(back_populates="similarity_pairs")
+    analysis_run: Mapped[AnalysisRun | None] = relationship(back_populates="similarity_pairs")
     submission_a: Mapped[Submission] = relationship(foreign_keys=[submission_a_id])
     submission_b: Mapped[Submission] = relationship(foreign_keys=[submission_b_id])
 

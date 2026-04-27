@@ -17,7 +17,7 @@ type Course = {
 };
 type Assignment = {
   id: string; course_id: string; title: string; description: string | null;
-  status: string; progress: number; submission_count: number; pair_count: number;
+  status: string; progress: number; submission_count: number; pair_count: number; run_count?: number;
   submissions?: Submission[];
 };
 type Submission = {
@@ -29,21 +29,43 @@ type Span = {
   a_start: number; a_end: number; b_start: number; b_end: number; kind: string; score?: number;
 };
 type Pair = {
-  id: string; submission_a_name: string; submission_b_name: string;
+  id: string; run_id: string | null; submission_a_name: string; submission_b_name: string;
   submission_a_filename: string; submission_b_filename: string;
   minhash_score: number | null; embedding_score: number | null;
   llm_category: string | null; llm_confidence: number | null; llm_explanation: string | null;
   matched_spans: Span[]; reviewed: boolean; flagged: boolean;
 };
 type PairFilter = 'all' | 'definite_copy' | 'copy_candidate' | 'ai_copy' | 'strong_exact' | 'strong_semantic' | 'flagged' | 'unreviewed';
+type AnalysisMode = 'hybrid' | 'full_ai' | 'both';
 type PairDetail = Pair & { submission_a_text: string; submission_b_text: string };
 type AnalysisStatus = { id: string; status: string; progress: number; analyzed_at: string | null };
+type AnalysisRun = {
+  id: string; assignment_id: string; mode: 'hybrid' | 'full_ai'; status: string; progress: number;
+  model: string | null; error_message: string | null; pair_count: number;
+  created_at: string | null; started_at: string | null; completed_at: string | null;
+};
+type PairCompare = {
+  pair_id: string; suspicious: boolean; flagged: boolean;
+  minhash_score: number | null; embedding_score: number | null;
+  llm_category: string | null; llm_confidence: number | null;
+};
+type RunComparison = {
+  left_run: AnalysisRun | null; right_run: AnalysisRun | null;
+  rows: {
+    submission_a_name: string; submission_b_name: string;
+    left: PairCompare | null; right: PairCompare | null;
+    verdict: 'both_suspicious' | 'left_only' | 'right_only' | 'both_clean';
+  }[];
+  summary: { total?: number; both_suspicious?: number; left_only?: number; right_only?: number; both_clean?: number };
+};
+type AnalyzeResponse = { status: string; assignment_id: string; mode: AnalysisMode; runs: AnalysisRun[] };
 
 type AppSettings = {
   llm:     { provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing';
-    api_base: string | null; max_tokens: number; temperature: number;
+    api_base: string | null; max_tokens: number; temperature: number; full_ai_max_chars_per_submission: number;
     model_source?: 'env' | 'database'; api_base_source?: 'env' | 'database';
-    max_tokens_source?: 'env' | 'database'; temperature_source?: 'env' | 'database' };
+    max_tokens_source?: 'env' | 'database'; temperature_source?: 'env' | 'database';
+    full_ai_max_chars_per_submission_source?: 'env' | 'database' };
   embedding:{ mode: string; local_model: string; local_model_source?: 'env' | 'database' };
   thresholds:{ minhash_jaccard: number; embedding_cosine: number; llm_trigger_minhash: number; llm_trigger_embedding: number };
 };
@@ -63,7 +85,11 @@ export default function Home() {
   const [showAssignmentInput, setShowAIn]   = useState(false);
   const [assignment, setAssignment]          = useState<Assignment | null>(null);
   const [pairs, setPairs]                   = useState<Pair[]>([]);
+  const [runs, setRuns]                     = useState<AnalysisRun[]>([]);
+  const [selectedRunId, setSelectedRunId]   = useState('');
+  const [runComparison, setRunComparison]   = useState<RunComparison | null>(null);
   const [pairFilter, setPairFilter]         = useState<PairFilter>('all');
+  const [analysisMode, setAnalysisMode]     = useState<AnalysisMode>('hybrid');
   const [selectedPair, setSelectedPair]      = useState<PairDetail | null>(null);
   const [files, setFiles]                   = useState<FileList | null>(null);
   const [busy, setBusy]                     = useState(false);
@@ -94,10 +120,11 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnızca ilk yükleme
   useEffect(() => { void refreshCourses(); }, []);
   useEffect(() => {
-    if (!selectedAssignmentId) { setAssignment(null); setPairs([]); setPairFilter('all'); setSelectedPair(null); return; }
+    if (!selectedAssignmentId) { setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId(''); setRunComparison(null); setPairFilter('all'); setSelectedPair(null); return; }
     void refreshAssignment(selectedAssignmentId);
-    void refreshPairs(selectedAssignmentId);
+    void refreshRuns(selectedAssignmentId);
     setPairFilter('all');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seçim değişince tek yükleme; helper'lar güncel state'i kendileri okuyor
   }, [selectedAssignmentId]);
 
   useEffect(() => {
@@ -108,16 +135,24 @@ export default function Home() {
     const source = new EventSource(`/api/assignments/${selectedAssignmentId}/events`);
 
     async function refreshAfterFinalStatus(status: AnalysisStatus) {
-      const [nextAssignment, nextPairs, nextCourse] = await Promise.all([
+      const [nextAssignment, nextRuns, nextCourse] = await Promise.all([
         apiGet<Assignment>(`/api/assignments/${selectedAssignmentId}`),
-        apiGet<Pair[]>(`/api/assignments/${selectedAssignmentId}/pairs`),
+        apiGet<AnalysisRun[]>(`/api/assignments/${selectedAssignmentId}/runs`),
         selectedCourseId ? apiGet<Course>(`/api/courses/${selectedCourseId}`) : Promise.resolve(null),
+      ]);
+      const nextRunId = nextRuns[0]?.id ?? '';
+      const [nextPairs, nextComparison] = await Promise.all([
+        apiGet<Pair[]>(`/api/assignments/${selectedAssignmentId}/pairs${nextRunId ? `?run_id=${nextRunId}` : ''}`),
+        apiGet<RunComparison>(`/api/assignments/${selectedAssignmentId}/runs/compare`).catch(() => null),
       ]);
       if (cancelled) return;
 
       startTransition(() => {
         setAssignment(nextAssignment);
+        setRuns(nextRuns);
+        setSelectedRunId(nextRunId);
         setPairs(nextPairs);
+        setRunComparison(nextComparison);
         if (nextCourse) setCourses(prev => prev.map(c => c.id === nextCourse.id ? nextCourse : c));
         setSelectedPair(cur => cur && nextPairs.some(pair => pair.id === cur.id) ? cur : null);
       });
@@ -188,7 +223,24 @@ export default function Home() {
     setCourses(prev => prev.map(c => c.id === d.id ? d : c));
   }
   async function refreshAssignment(aid: string) { setAssignment(await apiGet<Assignment>(`/api/assignments/${aid}`)); }
-  async function refreshPairs(aid: string) { setPairs(await apiGet<Pair[]>(`/api/assignments/${aid}/pairs`)); }
+  async function refreshPairs(aid: string, runId = selectedRunId) {
+    const query = runId ? `?run_id=${runId}` : '';
+    setPairs(await apiGet<Pair[]>(`/api/assignments/${aid}/pairs${query}`));
+  }
+  async function refreshRuns(aid: string, preferredRunId = selectedRunId) {
+    const data = await apiGet<AnalysisRun[]>(`/api/assignments/${aid}/runs`);
+    const nextRunId = (preferredRunId && data.some(run => run.id === preferredRunId))
+      ? preferredRunId
+      : data[0]?.id ?? '';
+    setRuns(data);
+    setSelectedRunId(nextRunId);
+    await refreshPairs(aid, nextRunId);
+    await refreshComparison(aid);
+  }
+  async function refreshComparison(aid: string) {
+    try { setRunComparison(await apiGet<RunComparison>(`/api/assignments/${aid}/runs/compare`)); }
+    catch { setRunComparison(null); }
+  }
 
   async function runAction(fn: () => Promise<void>) {
     setBusy(true); setError('');
@@ -222,7 +274,7 @@ export default function Home() {
   async function deleteAssignment(aid: string, ev: React.MouseEvent) { ev.stopPropagation();
     await runAction(async () => {
       await apiJson(`/api/assignments/${aid}`,'DELETE');
-      if (selectedAssignmentId === aid) { setSaId(''); setAssignment(null); setPairs([]); setSelectedPair(null); }
+      if (selectedAssignmentId === aid) { setSaId(''); setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId(''); setRunComparison(null); setSelectedPair(null); }
       await refreshSelCourse(); setMessage('Ödev silindi.');
     });
   }
@@ -254,6 +306,7 @@ export default function Home() {
     await runAction(async () => {
       const fd = new FormData(); Array.from(files).forEach(f => fd.append('files',f));
       await apiForm(`/api/assignments/${selectedAssignmentId}/submissions`,fd);
+      setRuns([]); setSelectedRunId(''); setRunComparison(null); setPairs([]); setSelectedPair(null);
       setFiles(null); await refreshAssignment(selectedAssignmentId); await refreshSelCourse();
       setMessage('Dosyalar yüklendi.');
     });
@@ -261,12 +314,15 @@ export default function Home() {
   async function analyze() {
     if (!selectedAssignmentId) return;
     await runAction(async () => {
-      await apiJson(`/api/assignments/${selectedAssignmentId}/analyze`,'POST');
+      const response = await apiJson<AnalyzeResponse>(`/api/assignments/${selectedAssignmentId}/analyze`,'POST',{mode: analysisMode});
       setSelectedPair(null);
       setPairs([]);
+      setRuns(response.runs);
+      setSelectedRunId(response.runs[0]?.id ?? '');
+      setRunComparison(null);
       setAssignment(cur => cur ? {...cur, status: 'analyzing', progress: 0} : cur);
       await refreshSelCourse();
-      setMessage('Analiz başlatıldı.');
+      setMessage(analysisMode === 'both' ? 'Hibrit + Tam AI analizi başlatıldı.' : analysisMode === 'full_ai' ? 'Tam AI analizi başlatıldı.' : 'Hibrit analiz başlatıldı.');
     });
   }
   async function resetAnalysis() {
@@ -278,6 +334,9 @@ export default function Home() {
       const reset = await apiJson<Assignment>(`/api/assignments/${selectedAssignmentId}/reset-analysis`,'POST');
       setAssignment(reset);
       setPairs([]);
+      setRuns([]);
+      setSelectedRunId('');
+      setRunComparison(null);
       setSelectedPair(null);
       await refreshSelCourse();
       setMessage('Analiz sıfırlandı. Baştan başlatabilirsiniz.');
@@ -292,14 +351,22 @@ export default function Home() {
   async function updatePair(pid: string, patch: Partial<Pair>) {
     await runAction(async () => {
       await apiJson(`/api/pairs/${pid}`,'PATCH',patch);
-      if (selectedAssignmentId) await refreshPairs(selectedAssignmentId);
+      if (selectedAssignmentId) await refreshPairs(selectedAssignmentId, selectedRunId);
       if (selectedPair?.id===pid) setSelectedPair({...selectedPair,...patch});
     });
+  }
+
+  async function selectRun(runId: string) {
+    if (!selectedAssignmentId) return;
+    setSelectedRunId(runId);
+    setSelectedPair(null);
+    await refreshPairs(selectedAssignmentId, runId);
   }
 
   /* select course (with assignment-count safe) */
   const selectCourse = useCallback(async (cid: string) => {
     setScId(cid); setSaId('');
+    setRuns([]); setSelectedRunId(''); setRunComparison(null);
     const d = await apiGet<Course>(`/api/courses/${cid}`);
     setCourses(prev => prev.map(c => c.id === d.id ? d : c));
   }, []);
@@ -473,8 +540,49 @@ export default function Home() {
                       <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf" multiple onChange={(e:ChangeEvent<HTMLInputElement>)=>setFiles(e.target.files)} />
                       <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy||!files?.length}><FileUp className="mr-1.5 inline h-4 w-4" />Yükle</button>
                     </form>
+                    <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+                      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-moss dark:text-brass">Analiz modu</p>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <button
+                          type="button"
+                          className={`rounded border px-3 py-2 text-left transition ${
+                            analysisMode === 'hybrid'
+                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
+                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
+                          }`}
+                          onClick={() => setAnalysisMode('hybrid')}
+                        >
+                          <strong className="block text-xs">Hibrit hızlı</strong>
+                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">MinHash + embedding ile aday bulur, AI sadece şüpheli çiftleri yorumlar.</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`rounded border px-3 py-2 text-left transition ${
+                            analysisMode === 'full_ai'
+                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
+                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
+                          }`}
+                          onClick={() => setAnalysisMode('full_ai')}
+                        >
+                          <strong className="block text-xs">Tam AI</strong>
+                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">Her dosya çiftini doğrudan OpenRouter modeline gönderir; daha yavaş ve maliyetlidir.</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`rounded border px-3 py-2 text-left transition ${
+                            analysisMode === 'both'
+                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
+                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
+                          }`}
+                          onClick={() => setAnalysisMode('both')}
+                        >
+                          <strong className="block text-xs">İkisini karşılaştır</strong>
+                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını gösterir.</span>
+                        </button>
+                      </div>
+                    </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy||assignment.status==='analyzing'||assignment.submission_count<2} onClick={()=>void analyze()}><Search className="mr-1.5 inline h-4 w-4" />{assignment.status==='analyzing' ? 'Analiz sürüyor' : 'Analizi başlat'}</button>
+                      <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy||assignment.status==='analyzing'||assignment.submission_count<2} onClick={()=>void analyze()}><Search className="mr-1.5 inline h-4 w-4" />{analysisButtonText(assignment.status, analysisMode)}</button>
                       <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy||(assignment.status==='draft'&&pairs.length===0)} onClick={()=>void resetAnalysis()}><RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla</button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -491,11 +599,22 @@ export default function Home() {
 
               {/* Pairs */}
               <Panel title="Şüpheli çiftler">
-                {pairs.length===0 ? (
+                {runs.length===0 && pairs.length===0 ? (
                   <EmptyState text="Analiz tamamlanınca şüpheli çiftler burada listelenir." />
                 ) : (
                   <div className="space-y-2">
-                    <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+                    {runs.length > 0 && (
+                      <RunHistory
+                        runs={runs}
+                        selectedRunId={selectedRunId}
+                        comparison={runComparison}
+                        onSelectRun={runId => void selectRun(runId)}
+                        onOpenPair={pairId => void openPair(pairId)}
+                      />
+                    )}
+                    {pairs.length===0 ? (
+                      <EmptyState text="Seçili run için kayıtlı çift yok. Run başarısızsa hata mesajını üstte kontrol edin." />
+                    ) : <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
                       <div className="mb-2 flex flex-wrap items-center gap-1.5">
                         {PAIR_FILTERS.map(filter => (
                           <button
@@ -516,7 +635,9 @@ export default function Home() {
                         <p><strong>Kopya adayı:</strong> AI kelime kopyası/paraphrase, flagli, MinHash ≥ %30 veya embedding ≥ %70 olan çiftler.</p>
                         <p><strong>Birebir güçlü:</strong> kelime dizisi örtüşmesi yüksek; <strong>Anlamsal güçlü:</strong> anlam benzerliği yüksek, birebir metin olmayabilir.</p>
                       </div>
-                    </div>
+                    </div>}
+                    {pairs.length > 0 && (
+                      <>
                     {visiblePairs.length===0 ? (
                       <EmptyState text="Bu filtrede gösterilecek çift yok." />
                     ) : visiblePairs.map(pair => {
@@ -543,6 +664,8 @@ export default function Home() {
                         </div>
                       );
                     })}
+                      </>
+                    )}
                   </div>
                 )}
               </Panel>
@@ -705,6 +828,11 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
                   <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source==='env'} value={draft?.llm.temperature??0} onChange={e=>update('llm','temperature',Number(e.target.value))} />
                 </label>
               </div>
+              <label className="block">
+                <span className={labelCls}>Tam AI karakter limiti {draft?.llm.full_ai_max_chars_per_submission_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} type="number" min="1000" step="1000" readOnly={draft?.llm.full_ai_max_chars_per_submission_source==='env'} value={draft?.llm.full_ai_max_chars_per_submission??12000} onChange={e=>update('llm','full_ai_max_chars_per_submission',Number(e.target.value))} />
+                <p className="mt-0.5 text-[10px] text-ink/45 dark:text-text-primary-dark/45">Tam AI modunda her dosya çiftinde model başına gönderilecek metin sınırı. Artırmak maliyeti ve rate-limit riskini yükseltir.</p>
+              </label>
             </div>
           </fieldset>
 
@@ -784,6 +912,85 @@ function EmptyState({ text }: { text: string }) {
   );
 }
 
+function RunHistory({
+  runs,
+  selectedRunId,
+  comparison,
+  onSelectRun,
+  onOpenPair,
+}: {
+  runs: AnalysisRun[];
+  selectedRunId: string;
+  comparison: RunComparison | null;
+  onSelectRun: (runId: string) => void;
+  onOpenPair: (pairId: string) => void;
+}) {
+  const disagreements = (comparison?.rows ?? []).filter(row => row.verdict === 'left_only' || row.verdict === 'right_only');
+  return (
+    <div className="space-y-2 rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-moss dark:text-brass">Analiz runları</p>
+        {comparison?.left_run && comparison.right_run && (
+          <span className="rounded bg-brass/15 px-2 py-1 text-[11px] text-brass dark:bg-brass/20">
+            Fark: {(comparison.summary.left_only ?? 0) + (comparison.summary.right_only ?? 0)}
+          </span>
+        )}
+      </div>
+      <div className="grid gap-2 md:grid-cols-2">
+        {runs.map(run => (
+          <button
+            key={run.id}
+            className={`rounded border px-3 py-2 text-left transition ${
+              selectedRunId === run.id
+                ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
+                : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
+            }`}
+            onClick={() => onSelectRun(run.id)}
+          >
+            <span className="flex items-center justify-between gap-2">
+              <strong className="text-xs">{analysisModeLabel(run.mode)}</strong>
+              <StatusBadge status={run.status} />
+            </span>
+            <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+              {run.pair_count} çift · {run.model ?? 'model yok'} · {formatDateTime(run.created_at)}
+            </span>
+            {run.error_message && <span className="mt-1 block text-[11px] text-ember">{run.error_message}</span>}
+          </button>
+        ))}
+      </div>
+      {comparison?.left_run && comparison.right_run && (
+        <div className="rounded border border-ink/10 bg-paper/70 p-2 dark:border-text-primary-dark/10 dark:bg-surface-dark/70">
+          <p className="text-[11px] text-ink/55 dark:text-text-primary-dark/55">
+            Karşılaştırma: Hibrit ve Tam AI aynı çiftlerde ne kadar ayrışıyor.
+            İkisi de şüpheli: {comparison.summary.both_suspicious ?? 0} ·
+            Sadece hibrit: {comparison.summary.left_only ?? 0} ·
+            Sadece Tam AI: {comparison.summary.right_only ?? 0}
+          </p>
+          {disagreements.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {disagreements.slice(0, 6).map((row, index) => {
+                const target = row.verdict === 'left_only' ? row.left : row.right;
+                return (
+                  <div key={`${row.submission_a_name}-${row.submission_b_name}-${index}`} className="flex flex-wrap items-center justify-between gap-2 rounded bg-parchment/40 px-2 py-1.5 text-[11px] dark:bg-panel-dark/40">
+                    <span>{row.submission_a_name} ↔ {row.submission_b_name}</span>
+                    <button
+                      className="rounded border border-ink/15 px-2 py-1 hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10"
+                      disabled={!target?.pair_id}
+                      onClick={() => target?.pair_id && onOpenPair(target.pair_id)}
+                    >
+                      {comparisonVerdictLabel(row.verdict)}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TextBox({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <article className="max-h-[26rem] overflow-auto rounded border border-ink/10 bg-parchment/30 p-3 transition dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
@@ -796,12 +1003,14 @@ function TextBox({ title, children }: { title: string; children: React.ReactNode
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string,string> = {
     draft:     'bg-ink/10 text-ink dark:bg-text-primary-dark/15 dark:text-text-primary-dark/70',
+    queued:    'bg-ink/10 text-ink dark:bg-text-primary-dark/15 dark:text-text-primary-dark/70',
+    running:   'bg-ember/15 text-ember dark:bg-ember/20',
     analyzing: 'bg-ember/15 text-ember dark:bg-ember/20',
     completed: 'bg-moss/15 text-moss dark:bg-moss/20',
     failed:    'bg-ember/15 text-ember dark:bg-ember/20',
   };
   const labels: Record<string,string> = {
-    draft:'taslak', analyzing:'analiz', completed:'tamam', failed:'hata',
+    draft:'taslak', queued:'sırada', running:'çalışıyor', analyzing:'analiz', completed:'tamam', failed:'hata',
   };
   return <span className={`inline-block shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.06em] ${map[status]??map.draft}`}>{labels[status]??status}</span>;
 }
@@ -819,6 +1028,37 @@ function IconBtnSm({ onClick, title, children, disabled }: { onClick:()=>void; t
 }
 
 function formatScore(s: number|null) { return s===null?'-':`%${Math.round(s*100)}`; }
+
+function analysisButtonText(status: string, mode: AnalysisMode) {
+  if (status === 'analyzing') return 'Analiz sürüyor';
+  if (mode === 'full_ai') return 'Tam AI analizini başlat';
+  if (mode === 'both') return 'İkisini çalıştır ve karşılaştır';
+  return 'Analizi başlat';
+}
+
+function analysisModeLabel(mode: string) {
+  return mode === 'full_ai' ? 'Tam AI' : 'Hibrit';
+}
+
+function comparisonVerdictLabel(verdict: string) {
+  const labels: Record<string,string> = {
+    both_suspicious: 'İkisi de şüpheli',
+    left_only: 'Sadece hibrit şüpheli',
+    right_only: 'Sadece Tam AI şüpheli',
+    both_clean: 'İkisi de temiz',
+  };
+  return labels[verdict] ?? verdict;
+}
+
+function formatDateTime(value: string | null) {
+  if (!value) return 'tarih yok';
+  return new Intl.DateTimeFormat('tr-TR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
 
 function llmCategoryLabel(c: string) {
   const m: Record<string,string>={kelime_kopya:'Kelime kopyası',paraphrase:'Paraphrase',ortak_kaynak:'Ortak kaynak',rastlanti:'Rastlantı'};

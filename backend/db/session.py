@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import DEFAULT_SETTINGS, AppConfig, get_config
@@ -49,6 +49,7 @@ async def init_database(config: AppConfig | None = None) -> None:
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        await migrate_schema(connection)
 
     async with session_factory() as session:
         await seed_default_settings(session)
@@ -68,6 +69,18 @@ async def seed_default_settings(session: AsyncSession) -> None:
                 ensure_ascii=False,
             )
     await session.commit()
+
+
+async def migrate_schema(connection) -> None:
+    columns = {
+        row[1]
+        for row in (await connection.execute(text("PRAGMA table_info(similarity_pairs)"))).all()
+    }
+    if "run_id" not in columns:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN run_id VARCHAR(36)"))
+    await connection.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_similarity_pairs_run_id ON similarity_pairs(run_id)")
+    )
 
 
 def _normalize_setting_value(key: str, current: dict) -> dict:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -21,6 +23,10 @@ class AssignmentCreate(BaseModel):
 class AssignmentUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1)
     description: str | None = None
+
+
+class AnalysisRequest(BaseModel):
+    mode: Literal["hybrid", "full_ai", "both"] = "hybrid"
 
 
 class PairUpdate(BaseModel):

@@ -2,6 +2,7 @@ from pathlib import Path
 
 import httpx
 
+import backend.ai.llm_client as llm_client_module
 import backend.config as config_module
 from backend.api import assignments as assignments_api
 from backend.api import courses as courses_api
@@ -23,6 +24,7 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
         "KOPYA_TESPIT_LLM_RETRY_BASE_SECONDS",
         "KOPYA_TESPIT_LLM_RETRY_MAX_SECONDS",
         "KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS",
+        "KOPYA_TESPIT_LLM_FULL_AI_MAX_CHARS_PER_SUBMISSION",
         "KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -37,17 +39,21 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
         async with session_factory() as session:
             yield session
 
-    async def fake_run_analysis(assignment_id: str) -> None:
+    async def fake_run_analysis(assignment_id: str, mode: str = "hybrid", run_id: str | None = None) -> bool:
+        assert mode == "hybrid"
+        assert run_id is not None
         async with session_factory() as session:
             assignment = await session.get(Assignment, assignment_id)
             assert assignment is not None
             assignment.status = "completed"
             assignment.progress = 1.0
             await session.commit()
+        return True
 
     monkeypatch.setattr(assignments_api, "get_config", lambda: config)
     monkeypatch.setattr(courses_api, "get_config", lambda: config)
     monkeypatch.setattr(settings_api, "get_config", lambda: config)
+    monkeypatch.setattr(llm_client_module, "get_config", lambda: config)
     monkeypatch.setattr(assignments_api, "run_analysis", fake_run_analysis)
     app.dependency_overrides[get_session] = override_session
 
@@ -96,10 +102,15 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
 
             analyze_response = await client.post(f"/api/assignments/{assignment_id}/analyze")
             assert analyze_response.status_code == 202
+            assert analyze_response.json()["runs"][0]["mode"] == "hybrid"
 
             status_response = await client.get(f"/api/assignments/{assignment_id}/status")
             assert status_response.status_code == 200
             assert status_response.json()["status"] == "completed"
+
+            runs_response = await client.get(f"/api/assignments/{assignment_id}/runs")
+            assert runs_response.status_code == 200
+            assert len(runs_response.json()) == 1
 
             reset_response = await client.post(f"/api/assignments/{assignment_id}/reset-analysis")
             assert reset_response.status_code == 200
@@ -110,6 +121,13 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             reset_status_response = await client.get(f"/api/assignments/{assignment_id}/status")
             assert reset_status_response.status_code == 200
             assert reset_status_response.json()["status"] == "draft"
+
+            full_ai_response = await client.post(
+                f"/api/assignments/{assignment_id}/analyze",
+                json={"mode": "full_ai"},
+            )
+            assert full_ai_response.status_code == 400
+            assert full_ai_response.json()["detail"]["code"] == "missing_llm_api_key"
 
             settings_response = await client.get("/api/settings")
             assert settings_response.status_code == 200

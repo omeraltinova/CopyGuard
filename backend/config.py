@@ -16,6 +16,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "api_base": "https://openrouter.ai/api/v1",
         "max_tokens": 1000,
         "temperature": 0.0,
+        "full_ai_max_chars_per_submission": 12000,
     },
     "embedding": {
         "mode": "local",
@@ -44,6 +45,7 @@ class AppConfig(BaseSettings):
     llm_retry_base_seconds: float | None = None
     llm_retry_max_seconds: float | None = None
     llm_request_delay_seconds: float | None = None
+    llm_full_ai_max_chars_per_submission: int | None = None
     embedding_local_model: str | None = None
 
     @property
@@ -99,6 +101,8 @@ def apply_env_to_merged(merged: dict[str, Any]) -> dict[str, Any]:
         out.setdefault("llm", {})["max_tokens"] = c.llm_max_tokens
     if c.llm_temperature is not None:
         out.setdefault("llm", {})["temperature"] = c.llm_temperature
+    if c.llm_full_ai_max_chars_per_submission is not None:
+        out.setdefault("llm", {})["full_ai_max_chars_per_submission"] = c.llm_full_ai_max_chars_per_submission
     if c.embedding_local_model is not None:
         out.setdefault("embedding", {})["local_model"] = c.embedding_local_model
     return out
@@ -124,6 +128,8 @@ def strip_incoming_respecting_env_locks(
             d.pop("max_tokens", None)
         if c.llm_temperature is not None:
             d.pop("temperature", None)
+        if c.llm_full_ai_max_chars_per_submission is not None:
+            d.pop("full_ai_max_chars_per_submission", None)
     elif section == "embedding" and c.embedding_local_model is not None:
         d.pop("local_model", None)
     return d

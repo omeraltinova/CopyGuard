@@ -7,20 +7,27 @@ from asyncio import to_thread
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.api.schemas import AssignmentUpdate
-from backend.api.serializers import serialize_assignment, serialize_pair, serialize_submission
+from backend.ai.llm_client import llm_config_from_settings
+from backend.api.schemas import AnalysisRequest, AssignmentUpdate
+from backend.api.serializers import (
+    serialize_analysis_run,
+    serialize_assignment,
+    serialize_pair,
+    serialize_settings,
+    serialize_submission,
+)
 from backend.config import get_config
 from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text
 from backend.core.minhash import create_minhash, serialize_minhash
 from backend.core.normalize import normalize_text
 from backend.core.shingling import word_shingles
-from backend.db.models import Assignment, EmbeddingChunk, SimilarityPair, Submission
+from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
 from backend.db.session import get_session
 from backend.pipeline.events import (
     format_sse,
@@ -28,7 +35,7 @@ from backend.pipeline.events import (
     subscribe_assignment_events,
     unsubscribe_assignment_events,
 )
-from backend.pipeline.orchestrator import run_analysis
+from backend.pipeline.orchestrator import run_analysis, run_analysis_batch
 
 router = APIRouter(prefix="/api/assignments", tags=["assignments"])
 
@@ -46,11 +53,17 @@ async def get_assignment(assignment_id: str, session: AsyncSession = Depends(get
             .order_by(Submission.uploaded_at.desc())
         )
     ).all()
-    pair_count = await session.scalar(
-        select(func.count(SimilarityPair.id)).where(SimilarityPair.assignment_id == assignment_id)
+    latest_run = await _latest_run(session, assignment_id)
+    run_count = await session.scalar(
+        select(func.count(AnalysisRun.id)).where(AnalysisRun.assignment_id == assignment_id)
     )
     return {
-        **serialize_assignment(assignment, submission_count=len(submissions), pair_count=pair_count or 0),
+        **serialize_assignment(
+            assignment,
+            submission_count=len(submissions),
+            pair_count=latest_run.pair_count if latest_run else 0,
+            run_count=run_count or 0,
+        ),
         "submissions": [serialize_submission(submission) for submission in submissions],
     }
 
@@ -144,6 +157,7 @@ async def upload_submissions(
     assignment.status = "draft"
     assignment.progress = 0.0
     await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
+    await session.execute(delete(AnalysisRun).where(AnalysisRun.assignment_id == assignment_id))
     await session.commit()
     return {"uploaded": uploaded}
 
@@ -152,6 +166,7 @@ async def upload_submissions(
 async def analyze_assignment(
     assignment_id: str,
     background_tasks: BackgroundTasks,
+    payload: AnalysisRequest | None = Body(default=None),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
@@ -167,12 +182,48 @@ async def analyze_assignment(
             detail={"error": "Analiz için en az iki dosya yükleyin.", "code": "not_enough_submissions"},
         )
 
+    mode = payload.mode if payload else "hybrid"
+    modes = ["hybrid", "full_ai"] if mode == "both" else [mode]
+    if "full_ai" in modes:
+        raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+        llm_config = llm_config_from_settings(raw_settings)
+        if not llm_config.api_key:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Tam AI analizi için OpenRouter API key gerekli.",
+                    "code": "missing_llm_api_key",
+                },
+            )
+
+    raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    llm_config = llm_config_from_settings(raw_settings)
+    runs = [
+        AnalysisRun(
+            id=str(uuid4()),
+            assignment_id=assignment_id,
+            mode=item,
+            status="queued",
+            progress=0.0,
+            model=llm_config.model,
+        )
+        for item in modes
+    ]
+    session.add_all(runs)
     assignment.status = "analyzing"
     assignment.progress = 0.0
     await session.commit()
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
-    background_tasks.add_task(run_analysis, assignment_id)
-    return {"status": "analyzing", "assignment_id": assignment_id}
+    if len(runs) == 1:
+        background_tasks.add_task(run_analysis, assignment_id, runs[0].mode, runs[0].id)
+    else:
+        background_tasks.add_task(run_analysis_batch, assignment_id, [(run.mode, run.id) for run in runs])
+    return {
+        "status": "analyzing",
+        "assignment_id": assignment_id,
+        "mode": mode,
+        "runs": [serialize_analysis_run(run) for run in runs],
+    }
 
 
 @router.post("/{assignment_id}/reset-analysis")
@@ -188,6 +239,7 @@ async def reset_assignment_analysis(
         await session.scalars(select(Submission.id).where(Submission.assignment_id == assignment_id))
     ).all()
     await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
+    await session.execute(delete(AnalysisRun).where(AnalysisRun.assignment_id == assignment_id))
     if submission_ids:
         await session.execute(delete(EmbeddingChunk).where(EmbeddingChunk.submission_id.in_(submission_ids)))
 
@@ -254,18 +306,87 @@ async def get_assignment_status(assignment_id: str, session: AsyncSession = Depe
     }
 
 
-@router.get("/{assignment_id}/pairs")
-async def list_assignment_pairs(assignment_id: str, session: AsyncSession = Depends(get_session)) -> list[dict]:
+@router.get("/{assignment_id}/runs")
+async def list_assignment_runs(assignment_id: str, session: AsyncSession = Depends(get_session)) -> list[dict]:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+
+    runs = (
+        await session.scalars(
+            select(AnalysisRun)
+            .where(AnalysisRun.assignment_id == assignment_id)
+            .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+        )
+    ).all()
+    return [serialize_analysis_run(run) for run in runs]
+
+
+@router.get("/{assignment_id}/runs/compare")
+async def compare_assignment_runs(
+    assignment_id: str,
+    left_run_id: str | None = None,
+    right_run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+
+    left_run = await _run_for_compare(session, assignment_id, left_run_id, "hybrid")
+    right_run = await _run_for_compare(session, assignment_id, right_run_id, "full_ai")
+    if left_run is None or right_run is None:
+        return {"left_run": serialize_analysis_run(left_run) if left_run else None, "right_run": serialize_analysis_run(right_run) if right_run else None, "rows": [], "summary": {}}
+
+    left_pairs = await _pairs_for_run(session, left_run.id)
+    right_pairs = await _pairs_for_run(session, right_run.id)
+    rows = _compare_pairs(left_pairs, right_pairs)
+    return {
+        "left_run": serialize_analysis_run(left_run),
+        "right_run": serialize_analysis_run(right_run),
+        "rows": rows,
+        "summary": {
+            "total": len(rows),
+            "both_suspicious": sum(1 for row in rows if row["verdict"] == "both_suspicious"),
+            "left_only": sum(1 for row in rows if row["verdict"] == "left_only"),
+            "right_only": sum(1 for row in rows if row["verdict"] == "right_only"),
+            "both_clean": sum(1 for row in rows if row["verdict"] == "both_clean"),
+        },
+    }
+
+
+@router.get("/{assignment_id}/pairs")
+async def list_assignment_pairs(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> list[dict]:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+
+    selected_run_id = run_id
+    if selected_run_id is None:
+        latest = await _latest_run(session, assignment_id)
+        selected_run_id = latest.id if latest else None
+
+    conditions = [SimilarityPair.assignment_id == assignment_id]
+    if selected_run_id is not None:
+        conditions.append(SimilarityPair.run_id == selected_run_id)
+    elif await _has_runs(session, assignment_id):
+        return []
 
     pairs = (
         await session.scalars(
             select(SimilarityPair)
             .options(selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b))
-            .where(SimilarityPair.assignment_id == assignment_id)
-            .order_by(SimilarityPair.minhash_score.desc())
+            .where(*conditions)
+            .order_by(
+                SimilarityPair.flagged.desc(),
+                SimilarityPair.llm_confidence.desc(),
+                SimilarityPair.minhash_score.desc(),
+                SimilarityPair.embedding_score.desc(),
+            )
         )
     ).all()
     return [serialize_pair(pair) for pair in pairs]
@@ -278,6 +399,118 @@ def _assignment_status_payload(assignment: Assignment) -> dict:
         "progress": assignment.progress,
         "analyzed_at": assignment.analyzed_at.isoformat() if assignment.analyzed_at else None,
     }
+
+
+async def _latest_run(session: AsyncSession, assignment_id: str) -> AnalysisRun | None:
+    return await session.scalar(
+        select(AnalysisRun)
+        .where(AnalysisRun.assignment_id == assignment_id)
+        .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+    )
+
+
+async def _has_runs(session: AsyncSession, assignment_id: str) -> bool:
+    count = await session.scalar(
+        select(func.count(AnalysisRun.id)).where(AnalysisRun.assignment_id == assignment_id)
+    )
+    return bool(count)
+
+
+async def _run_for_compare(
+    session: AsyncSession,
+    assignment_id: str,
+    run_id: str | None,
+    fallback_mode: str,
+) -> AnalysisRun | None:
+    if run_id:
+        return await session.scalar(
+            select(AnalysisRun).where(
+                AnalysisRun.id == run_id,
+                AnalysisRun.assignment_id == assignment_id,
+            )
+        )
+    return await session.scalar(
+        select(AnalysisRun)
+        .where(
+            AnalysisRun.assignment_id == assignment_id,
+            AnalysisRun.mode == fallback_mode,
+            AnalysisRun.status == "completed",
+        )
+        .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+    )
+
+
+async def _pairs_for_run(session: AsyncSession, run_id: str) -> list[SimilarityPair]:
+    return (
+        await session.scalars(
+            select(SimilarityPair)
+            .options(selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b))
+            .where(SimilarityPair.run_id == run_id)
+        )
+    ).all()
+
+
+def _compare_pairs(left_pairs: list[SimilarityPair], right_pairs: list[SimilarityPair]) -> list[dict]:
+    left_by_key = {_submission_pair_key(pair): pair for pair in left_pairs}
+    right_by_key = {_submission_pair_key(pair): pair for pair in right_pairs}
+    rows: list[dict] = []
+    for key in sorted(set(left_by_key) | set(right_by_key)):
+        left = left_by_key.get(key)
+        right = right_by_key.get(key)
+        source = left or right
+        if source is None:
+            continue
+        left_suspicious = _is_pair_suspicious(left) if left else False
+        right_suspicious = _is_pair_suspicious(right) if right else False
+        rows.append(
+            {
+                "submission_a_name": source.submission_a.student_name,
+                "submission_b_name": source.submission_b.student_name,
+                "left": _pair_compare_payload(left),
+                "right": _pair_compare_payload(right),
+                "verdict": _comparison_verdict(left_suspicious, right_suspicious),
+            }
+        )
+    return rows
+
+
+def _submission_pair_key(pair: SimilarityPair) -> tuple[str, str]:
+    return tuple(sorted((pair.submission_a_id, pair.submission_b_id)))
+
+
+def _pair_compare_payload(pair: SimilarityPair | None) -> dict | None:
+    if pair is None:
+        return None
+    return {
+        "pair_id": pair.id,
+        "suspicious": _is_pair_suspicious(pair),
+        "flagged": pair.flagged,
+        "minhash_score": pair.minhash_score,
+        "embedding_score": pair.embedding_score,
+        "llm_category": pair.llm_category,
+        "llm_confidence": pair.llm_confidence,
+    }
+
+
+def _is_pair_suspicious(pair: SimilarityPair) -> bool:
+    if not pair.flagged and pair.llm_category in {"rastlanti", "ortak_kaynak"}:
+        return False
+    return (
+        pair.flagged
+        or pair.llm_category in {"kelime_kopya", "paraphrase"}
+        or (pair.minhash_score or 0) >= 0.3
+        or (pair.embedding_score or 0) >= 0.7
+    )
+
+
+def _comparison_verdict(left_suspicious: bool, right_suspicious: bool) -> str:
+    if left_suspicious and right_suspicious:
+        return "both_suspicious"
+    if left_suspicious:
+        return "left_only"
+    if right_suspicious:
+        return "right_only"
+    return "both_clean"
 
 
 def _safe_filename(filename: str) -> str:

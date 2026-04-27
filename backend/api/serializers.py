@@ -71,6 +71,10 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "llm_confidence": pair.llm_confidence,
         "llm_explanation": pair.llm_explanation,
         "matched_spans": json.loads(pair.matched_spans or "[]"),
+        "max_section_semantic": pair.max_section_semantic,
+        "max_section_ngram": pair.max_section_ngram,
+        "max_section_label": pair.max_section_label,
+        "section_breakdown": json.loads(pair.section_breakdown or "[]"),
         "reviewed": pair.reviewed,
         "flagged": pair.flagged,
     }

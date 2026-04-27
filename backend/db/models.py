@@ -88,6 +88,7 @@ class Submission(Base):
     file_path: Mapped[str] = mapped_column(Text)
     extracted_text: Mapped[str] = mapped_column(Text)
     minhash_signature: Mapped[bytes | None] = mapped_column(nullable=True)
+    sections_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     assignment: Mapped[Assignment] = relationship(back_populates="submissions")
@@ -134,6 +135,10 @@ class SimilarityPair(Base):
     llm_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     llm_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     matched_spans: Mapped[str | None] = mapped_column(Text, nullable=True)
+    max_section_semantic: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_section_ngram: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_section_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    section_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)
 

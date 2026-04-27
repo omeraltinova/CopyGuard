@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
 from asyncio import to_thread
@@ -26,6 +27,7 @@ from backend.config import get_config
 from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text
 from backend.core.minhash import create_minhash, serialize_minhash
 from backend.core.normalize import normalize_text
+from backend.core.sections import detect_sections
 from backend.core.shingling import word_shingles
 from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
 from backend.db.session import get_session
@@ -142,6 +144,7 @@ async def upload_submissions(
         normalized = normalize_text(extracted_text)
         shingles = word_shingles(normalized)
         minhash_signature = serialize_minhash(create_minhash(shingles)) if shingles else None
+        sections = detect_sections(extracted_text)
         submission = Submission(
             id=submission_id,
             assignment_id=assignment_id,
@@ -150,6 +153,7 @@ async def upload_submissions(
             file_path=str(file_path),
             extracted_text=extracted_text,
             minhash_signature=minhash_signature,
+            sections_json=json.dumps(sections, ensure_ascii=False) if sections else None,
         )
         session.add(submission)
         uploaded.append(serialize_submission(submission))

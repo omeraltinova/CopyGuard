@@ -8,6 +8,7 @@ from asyncio import sleep, to_thread
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import numpy as np
 from sqlalchemy import delete, select
 
 from backend.ai.embeddings import (
@@ -21,6 +22,7 @@ from backend.ai.semantic_match import find_semantic_matches
 from backend.config import get_config, resolve_settings_effective
 from backend.core.matcher import find_matching_spans
 from backend.core.minhash import deserialize_minhash, find_candidate_pairs
+from backend.core.sections import SECTION_ORDER
 from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
 from backend.db.session import get_session_factory
 from backend.pipeline.events import publish_assignment_event
@@ -136,16 +138,18 @@ async def run_analysis(
                 return True
 
             thresholds = effective.get("thresholds", {})
-            minhash_threshold = _bounded_float(thresholds.get("minhash_jaccard", 0.3), 0.3)
+            minhash_threshold = _bounded_float(thresholds.get("minhash_jaccard", 0.15), 0.15)
             embedding_threshold = float(thresholds.get("embedding_cosine", 0.85))
-            llm_trigger_minhash = float(thresholds.get("llm_trigger_minhash", 0.3))
+            llm_trigger_minhash = float(thresholds.get("llm_trigger_minhash", 0.15))
             llm_trigger_embedding = float(thresholds.get("llm_trigger_embedding", 0.7))
+            section_ngram_threshold = float(thresholds.get("section_ngram", 0.25))
             _log.info(
-                "Eşikler: minhash_jaccard=%.2f, embedding_cosine=%.2f, llm_tetik_minhash=%.2f, llm_tetik_embedding=%.2f",
+                "Eşikler: minhash_jaccard=%.2f, embedding_cosine=%.2f, llm_tetik_minhash=%.2f, llm_tetik_embedding=%.2f, section_ngram=%.2f",
                 minhash_threshold,
                 embedding_threshold,
                 llm_trigger_minhash,
                 llm_trigger_embedding,
+                section_ngram_threshold,
             )
             minhash_lsh_threshold = min(0.2, max(0.05, minhash_threshold))
             _log.info("Gönderi: %d; MinHash imzası olan: %d", len(submissions), len(signatures))
@@ -196,6 +200,47 @@ async def run_analysis(
                 await session.rollback()
                 semantic_results = {}
 
+            # Section embeddings — batched, reuses already-loaded model (LRU cached)
+            section_embs_by_sub: dict[str, dict[str, np.ndarray]] = {}
+            try:
+                t_sec = time.perf_counter()
+                section_embs_by_sub = await _compute_section_embeddings_batch(
+                    submissions,
+                    effective["embedding"]["local_model"],
+                    str(get_config().models_dir),
+                )
+                n_with_sections = sum(1 for v in section_embs_by_sub.values() if v)
+                _log.info(
+                    "Bölüm embedding bitti (%.1f s): %d/%d gönderide bölüm tespit edildi.",
+                    time.perf_counter() - t_sec,
+                    n_with_sections,
+                    len(submissions),
+                )
+            except Exception:
+                _log.warning("Bölüm embedding başarısız, bölüm skoru atlandı.", exc_info=True)
+
+            # Section n-gram for ALL pairs — cheap string ops, expands pair_keys
+            sections_by_sub = {
+                sub.id: json.loads(sub.sections_json) if sub.sections_json else {}
+                for sub in submissions
+            }
+            section_ngram_pairs: set[tuple[str, str]] = set()
+            for idx_a, sub_a in enumerate(submissions):
+                for sub_b in submissions[idx_a + 1 :]:
+                    secs_a = sections_by_sub[sub_a.id]
+                    secs_b = sections_by_sub[sub_b.id]
+                    if secs_a and secs_b:
+                        max_ng, _ = _max_section_ngram(secs_a, secs_b)
+                        if max_ng >= section_ngram_threshold:
+                            section_ngram_pairs.add(_pair_key(sub_a.id, sub_b.id))
+
+            if section_ngram_pairs:
+                _log.info(
+                    "Bölüm n-gram ile %d yeni aday çift eklendi (eşik %.2f).",
+                    len(section_ngram_pairs - set(minhash_scores)),
+                    section_ngram_threshold,
+                )
+
             assignment.progress = max(assignment.progress or 0.0, 0.1)
             await session.commit()
             publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
@@ -204,10 +249,10 @@ async def run_analysis(
                 key
                 for key, result in semantic_results.items()
                 if result.score >= llm_trigger_embedding or result.strong_match_count >= 3
-            }
+            } | section_ngram_pairs
             total = max(len(pair_keys), 1)
             _log.info(
-                "Birleşik çift kümesi: %d (MinHash + embedding eşiği). Parça işleme: %d adım.",
+                "Birleşik çift kümesi: %d (MinHash + embedding + bölüm n-gram). Parça işleme: %d adım.",
                 len(pair_keys),
                 total,
             )
@@ -247,6 +292,24 @@ async def run_analysis(
 
                 minhash_score = minhash_scores.get(pair_key)
                 embedding_score = semantic_result.score if semantic_result is not None else None
+
+                # Section-level scoring
+                secs_a = sections_by_sub.get(submission_a.id, {})
+                secs_b = sections_by_sub.get(submission_b.id, {})
+                max_section_semantic = 0.0
+                max_section_ngram = 0.0
+                max_section_label: str | None = None
+                section_breakdown_json: str | None = None
+                if secs_a and secs_b:
+                    max_section_semantic, max_section_ngram, sec_label, sec_breakdown = _score_section_pair(
+                        secs_a,
+                        secs_b,
+                        section_embs_by_sub.get(submission_a.id, {}),
+                        section_embs_by_sub.get(submission_b.id, {}),
+                    )
+                    max_section_label = sec_label or None
+                    section_breakdown_json = json.dumps(sec_breakdown, ensure_ascii=False) if sec_breakdown else None
+
                 pair = SimilarityPair(
                     id=str(uuid4()),
                     assignment_id=assignment_id,
@@ -256,9 +319,16 @@ async def run_analysis(
                     minhash_score=minhash_score,
                     embedding_score=embedding_score,
                     matched_spans=json.dumps(spans, ensure_ascii=False),
+                    max_section_semantic=max_section_semantic or None,
+                    max_section_ngram=max_section_ngram or None,
+                    max_section_label=max_section_label,
+                    section_breakdown=section_breakdown_json,
                     reviewed=False,
-                    flagged=(minhash_score or 0) >= minhash_threshold
-                    or (embedding_score or 0) >= llm_trigger_embedding,
+                    flagged=(
+                        (minhash_score or 0) >= minhash_threshold
+                        or (embedding_score or 0) >= llm_trigger_embedding
+                        or max_section_ngram >= 0.5
+                    ),
                 )
 
                 if _should_call_llm(
@@ -267,15 +337,18 @@ async def run_analysis(
                     embedding_score,
                     llm_trigger_minhash,
                     llm_trigger_embedding,
+                    max_section_ngram,
                 ):
                     _log.info(
-                        "LLM: çift %d/%d (öğr. A=%s, B=%s) mh=%s emb=%s",
+                        "LLM: çift %d/%d (öğr. A=%s, B=%s) mh=%s emb=%s sec_ng=%s[%s]",
                         index,
                         total,
                         submission_map[pair_key[0]].student_name,
                         submission_map[pair_key[1]].student_name,
                         f"{minhash_score:.3f}" if minhash_score is not None else "-",
                         f"{embedding_score:.3f}" if embedding_score is not None else "-",
+                        f"{max_section_ngram:.3f}",
+                        max_section_label or "-",
                     )
                     try:
                         if llm_config.request_delay_seconds > 0 and last_llm_finished_at > 0:
@@ -646,10 +719,15 @@ def _should_call_llm(
     embedding_score: float | None,
     minhash_threshold: float,
     embedding_threshold: float,
+    section_ngram: float = 0.0,
 ) -> bool:
     if not can_llm:
         return False
-    return (minhash_score or 0) >= minhash_threshold or (embedding_score or 0) >= embedding_threshold
+    return (
+        (minhash_score or 0) >= minhash_threshold
+        or (embedding_score or 0) >= embedding_threshold
+        or section_ngram >= 0.5
+    )
 
 
 def _bounded_float(value, default: float) -> float:
@@ -768,3 +846,117 @@ def _matched_excerpts(text_a: str, text_b: str, spans: list[dict], max_items: in
         kind = span.get("kind", "match")
         excerpts.append(f"[{kind}]\nA: {excerpt_a}\nB: {excerpt_b}")
     return "\n\n".join(excerpts)
+
+
+# ---------------------------------------------------------------------------
+# Section-level analysis helpers
+# ---------------------------------------------------------------------------
+
+def _ngram_jaccard_texts(text_a: str, text_b: str, n: int = 5) -> float:
+    tokens_a = text_a.lower().split()
+    tokens_b = text_b.lower().split()
+
+    def ngrams(tokens: list[str]) -> set[str]:
+        return {" ".join(tokens[i : i + n]) for i in range(len(tokens) - n + 1)} if len(tokens) >= n else set()
+
+    a = ngrams(tokens_a)
+    b = ngrams(tokens_b)
+    if not a and not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _max_section_ngram(
+    sections_a: dict[str, str],
+    sections_b: dict[str, str],
+    ngram_n: int = 5,
+) -> tuple[float, str]:
+    """Return (max_ngram_jaccard, section_label) across shared sections."""
+    best_ng = 0.0
+    best_label = ""
+    for name in SECTION_ORDER:
+        if name not in sections_a or name not in sections_b:
+            continue
+        ng = _ngram_jaccard_texts(sections_a[name], sections_b[name], ngram_n)
+        if ng > best_ng:
+            best_ng = ng
+            best_label = name
+    return best_ng, best_label
+
+
+async def _compute_section_embeddings_batch(
+    submissions: list[Submission],
+    model_name: str,
+    cache_dir: str,
+) -> dict[str, dict[str, np.ndarray]]:
+    """Embed each detected section for every submission in one batched call.
+
+    Returns {submission_id -> {section_name -> unit-normalized float32 vector}}.
+    The embedding model is LRU-cached so this reuses the already-loaded model.
+    """
+    model = get_local_embedding_model(model_name, cache_dir)
+    result: dict[str, dict[str, np.ndarray]] = {sub.id: {} for sub in submissions}
+
+    flat_texts: list[str] = []
+    flat_keys: list[tuple[str, str]] = []
+    for sub in submissions:
+        sections: dict[str, str] = json.loads(sub.sections_json) if sub.sections_json else {}
+        for name in SECTION_ORDER:
+            text = sections.get(name, "").strip()
+            if len(text) > 30:
+                flat_texts.append(text)
+                flat_keys.append((sub.id, name))
+
+    if not flat_texts:
+        return result
+
+    vecs = await to_thread(model.encode, flat_texts)
+    norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    normalized = (vecs / norms).astype(np.float32)
+
+    for (sub_id, name), vec in zip(flat_keys, normalized):
+        result[sub_id][name] = vec
+
+    return result
+
+
+def _score_section_pair(
+    sections_a: dict[str, str],
+    sections_b: dict[str, str],
+    section_embs_a: dict[str, np.ndarray],
+    section_embs_b: dict[str, np.ndarray],
+    ngram_n: int = 5,
+) -> tuple[float, float, str, list[dict]]:
+    """Compute per-section similarity for a pair.
+
+    Returns (max_section_semantic, max_section_ngram, max_label, per_section_breakdown).
+    max_label is the section with the highest n-gram Jaccard (most actionable for the
+    instructor: "section X was copied verbatim").
+    """
+    shared = [s for s in SECTION_ORDER if s in sections_a and s in sections_b]
+    if not shared:
+        return 0.0, 0.0, "", []
+
+    per_section: list[dict] = []
+    sem_values: list[float] = []
+    ng_values: list[float] = []
+
+    for name in shared:
+        ea = section_embs_a.get(name)
+        eb = section_embs_b.get(name)
+        sem = float(np.dot(ea, eb)) if ea is not None and eb is not None else 0.0
+        ng = _ngram_jaccard_texts(sections_a.get(name, ""), sections_b.get(name, ""), ngram_n)
+        per_section.append({"section": name, "semantic": round(sem, 4), "ngram": round(ng, 4)})
+        sem_values.append(sem)
+        ng_values.append(ng)
+
+    if not sem_values:
+        return 0.0, 0.0, "", per_section
+
+    max_sem = max(sem_values)
+    max_ng = max(ng_values)
+    max_ng_label = shared[int(np.argmax(ng_values))] if ng_values else ""
+    max_sem_label = shared[int(np.argmax(sem_values))]
+    label = max_ng_label if max_ng > 0.1 else max_sem_label
+    return max_sem, max_ng, label, per_section

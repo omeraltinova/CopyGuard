@@ -72,15 +72,31 @@ async def seed_default_settings(session: AsyncSession) -> None:
 
 
 async def migrate_schema(connection) -> None:
-    columns = {
+    pair_cols = {
         row[1]
         for row in (await connection.execute(text("PRAGMA table_info(similarity_pairs)"))).all()
     }
-    if "run_id" not in columns:
+    sub_cols = {
+        row[1]
+        for row in (await connection.execute(text("PRAGMA table_info(submissions)"))).all()
+    }
+
+    if "run_id" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN run_id VARCHAR(36)"))
     await connection.execute(
         text("CREATE INDEX IF NOT EXISTS ix_similarity_pairs_run_id ON similarity_pairs(run_id)")
     )
+
+    if "sections_json" not in sub_cols:
+        await connection.execute(text("ALTER TABLE submissions ADD COLUMN sections_json TEXT"))
+    if "max_section_semantic" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_semantic REAL"))
+    if "max_section_ngram" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_ngram REAL"))
+    if "max_section_label" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_label VARCHAR(64)"))
+    if "section_breakdown" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN section_breakdown TEXT"))
 
 
 def _normalize_setting_value(key: str, current: dict) -> dict:

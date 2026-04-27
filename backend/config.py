@@ -23,10 +23,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "local_model": "intfloat/multilingual-e5-large",
     },
     "thresholds": {
-        "minhash_jaccard": 0.3,
+        "minhash_jaccard": 0.15,
         "embedding_cosine": 0.85,
-        "llm_trigger_minhash": 0.3,
+        "llm_trigger_minhash": 0.15,
         "llm_trigger_embedding": 0.7,
+        "section_ngram": 0.25,
     },
 }
 

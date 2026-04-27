@@ -131,6 +131,7 @@ class SimilarityPair(Base):
     submission_b_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
     minhash_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     embedding_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tfidf_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     llm_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
     llm_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     llm_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)

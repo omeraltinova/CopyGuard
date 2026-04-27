@@ -32,26 +32,45 @@ Tarayicidan ac: **http://127.0.0.1:8000**
 | **Metin Cikarimi** | Core | Calisiyor | `.docx` (python-docx), `.pdf` (pymupdf) |
 | **Turkce Normalizasyon** | Core | Calisiyor | Unicode NFC, I/i duzeltmesi, noktalama temizligi |
 | **Shingling** | Core | Calisiyor | k=5 kelimelik kayan pencere |
-| **MinHash** | Core | Calisiyor | datasketch, 128 permutasyon |
+| **MinHash** | Core | Calisiyor | datasketch, 128 permutasyon; esik 0.15 (dusuruldu) |
 | **Matcher** | Core | Calisiyor | Eslesen pasaj lokalizasyonu, karakter offset |
+| **Bolum Tespiti** | Core | Calisiyor | `backend/core/sections.py`; TR+EN baslik pattern'leri ile 5 kanon bolum |
 | **CLI** | Core | Calisiyor | `uv run python -m backend.core.cli ./ornek-odevler` |
 | **Veritabani** | DB | Calisiyor | SQLite + SQLAlchemy async, `~/.kopya-tespit/app.db` |
 | **Ayarlar** | DB | Calisiyor | `~/.kopya-tespit/config.json`, API'den okunabilir/yazilabilir |
-| **Ders/Ödev CRUD** | API | Calisiyor | Tum endpoint'ler aktif |
-| **Dosya Yukleme** | API | Calisiyor | Multipart upload, MinHash imzasi otomatik hesaplaniyor |
-| **Analiz Pipeline** | Pipeline | Calisiyor | Hibrit mod: MinHash + embedding aday cift bulma; Tam AI mod: tum ciftleri OpenRouter ile karsilastirma |
-| **Canli Status** | API | Calisiyor | `/api/assignments/{id}/events` SSE progress takibi, `/status` tekil sorgu |
-| **Web UI** | Frontend | Calisiyor | Dashboard, sidebar, upload, compare, koyu tema, settings modal |
+| **Ders/Odev CRUD** | API | Calisiyor | Tum endpoint'ler aktif |
+| **Dosya Yukleme** | API | Calisiyor | Multipart upload, MinHash + bolum tespiti otomatik hesaplaniyor |
+| **Analiz Pipeline** | Pipeline | Calisiyor | Hibrit: MinHash + TF-IDF + embedding + bolum n-gram + bolum semantik + LLM; Tam AI: tum ciftleri OpenRouter ile |
+| **TF-IDF Cosine** | Pipeline | Calisiyor | sklearn TF-IDF (1-2 gram, sublinear); kismi kopya sinyali; pair_keys'e eklendi |
+| **Bolum N-gram** | Pipeline | Calisiyor | Bolum basligina gore ayrilmis metinlerde 5-gram Jaccard; pair_keys'e eklendi |
+| **Bolum Semantik** | Pipeline | Calisiyor | Her bolum icin ayri embedding + cosine; max_section_semantic/ngram/label DB'ye kaydediliyor |
+| **Canli Status** | API | Calisiyor | `/api/assignments/{id}/events` SSE progress takibi |
+| **Web UI** | Frontend | Calisiyor | Oturum oturum run accordion, buyutmeli karsilastirma modali, koyu tema, responsive |
 | **Embedding Layer** | AI | Calisiyor | Yerel sentence-transformers, cumle embedding'i, cosine similarity |
-| **LLM Judge** | AI | Calisiyor | OpenRouter (httpx) uzerinden JSON cikti; API key yoksa atlanir |
+| **LLM Judge** | AI | Calisiyor | OpenRouter (httpx); TF-IDF/bolum skoru da LLM tetikleyebilir |
 | **Eval / Benchmark** | Eval | Calisiyor | Ornek veri seti uzerinde precision/recall/F1 |
 | **OCR / Taranmis PDF** | - | **Kapsam disi** | Gelecek versiyon hedefi |
 
 ---
 
+## Tespit Katmanlari
+
+Pipeline, asagidaki sinyalleri hesaplar ve bunlarin birlesiminden `pair_keys` kumesini olusturur. Her sinyal bagimsizdir; birinin yoklugu digerleri tarafindan telafi edilebilir.
+
+| Sinyal | Neyi Yakalar | Esik (default) |
+|--------|-------------|----------------|
+| **MinHash Jaccard** | Buyuk olcude birebir kopyalar | ≥ 0.15 |
+| **Embedding Cosine** | Paraphrase, anlam benzerligi | ≥ 0.85 (kayit); ≥ 0.70 (LLM tetik) |
+| **Bolum N-gram Jaccard** | Tek bolumun birebir kopyalanmasi | ≥ 0.25 |
+| **TF-IDF Cosine** | Kismi/teknik terim paylasimli kopyalar | ≥ 0.60 |
+| **Bolum Semantik** | Bolum bazinda anlam benzerligi | — (bilgi amacli) |
+| **LLM Hakem** | Kategori + aciklama (kelime_kopya/paraphrase/...) | tetik esikleri |
+
+---
+
 ## Ornek Odev Dosyalari
 
-Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 adet `.docx` dosyasi bulunur. `generate_samples.py` calistirilarak yeniden uretilebilir.
+Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 adet `.docx` dosyasi bulunur.
 
 ### Yapay Zeka konusu
 
@@ -59,7 +78,7 @@ Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 ade
 |-------|---------|-----|
 | `yapay_zeka_original.docx` | Ahmet Yilmaz | **Orijinal** |
 | `yapay_zeka_kopya.docx` | Mehmet Demir | Kelime degisikligi ile kopya |
-| `yapay_zeka_paraphrase.docx` | Elif Arslan | Anlam ayni, kelimeler tamamen farkli (paraphrase) |
+| `yapay_zeka_paraphrase.docx` | Elif Arslan | Anlam ayni, kelimeler tamamen farkli |
 | `yapay_zeka_kismi.docx` | Can Yildiz | Kismi kopya (2 paragraf birebir, geri kalan ozgun) |
 
 ### Iklim Degisikligi konusu
@@ -68,107 +87,74 @@ Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 ade
 |-------|---------|-----|
 | `iklim_degisikligi_original.docx` | Zeynep Sahin | **Orijinal** |
 | `iklim_degisikligi_kopya.docx` | Cem Aksoy | Yuksek benzerlik, kelime swap'leri |
-| `iklim_degisikligi_ortak_kaynak.docx` | Pinar Demir | Ayni IPCC/Paris referanslari, tamamen bagimsiz dil |
+| `iklim_degisikligi_ortak_kaynak.docx` | Pinar Demir | Ayni IPCC/Paris referanslari, bagimsiz dil |
 
-### Negatif kontrol / akraba konular
+### Negatif kontrol
 
 | Dosya | Ogrenci | Tip |
 |-------|---------|-----|
 | `veri_yapilari.docx` | Ayse Kaya | Tamamen alakasiz konu |
-| `algoritma_bagimsiz.docx` | Mert Yildirim | Veri yapilari ile akraba ama bagimsiz yazim |
+| `algoritma_bagimsiz.docx` | Mert Yildirim | Akraba ama bagimsiz yazim |
 
-### Beklenen MinHash Jaccard skorlari
+### Beklenen skor aralikları
 
-| Cift | Jaccard | Yorum |
-|------|---------|-------|
-| iklim_original ↔ iklim_kopya | ~0.62 | Birebir paragraf var, kolay tespit |
-| yapay_zeka_original ↔ yapay_zeka_kopya | ~0.25 | Kelime swap'li kopya, tespit edilir |
-| yapay_zeka_original ↔ yapay_zeka_kismi | ~0.16 | Kismi kopya, esik altinda → embedding/LLM gerekir |
-| yapay_zeka_paraphrase ile her sey | ~0.00 | Paraphrase MinHash'ten kacar (LLM/embedding katmani gerekecek) |
-| iklim_ortak_kaynak ↔ iklim_original | ~0.00 | Ortak kaynak ama bagimsiz dil (LLM yargi gerekir) |
-| algoritma ↔ veri_yapilari | ~0.00 | Akraba konular, bagimsiz yazim |
-
-Bu daginim, MinHash katmaninin gucunu ve sinirlarini ayni anda gosterir; sonradan eklenecek embedding ve LLM katmanlari ozellikle paraphrase ve ortak kaynak ciftlerini yakalamak icin tasarlanmistir.
-
-**CLI ile test:**
-```powershell
-uv run python -m backend.core.cli ./ornek-odevler
-```
+| Cift | MinHash | TF-IDF | Aciklama |
+|------|---------|--------|----------|
+| iklim_original ↔ iklim_kopya | ~0.62 | ~0.80 | Birebir paragraf var |
+| yapay_zeka_original ↔ kopya | ~0.25 | ~0.65 | Kelime swap'li kopya |
+| yapay_zeka_original ↔ kismi | ~0.13 | ~0.71 | TF-IDF ve bolum n-gram yakalar |
+| yapay_zeka_paraphrase ↔ * | ~0.00 | ~0.20 | Embedding/LLM gerekir |
 
 ---
 
 ## Detayli Sistem Mimarisi
 
-### 1. Core Engine (Katman 1 — MinHash)
+### 1. Core Engine — MinHash
 
-**Calismasi icin gerekenler:** Sadece Python bagimliliklari (`uv sync`). Ekstra konfigurasyon yok.
+Yerel, API anahtari gerektirmeyen katman. `.docx`/`.pdf` cikarimi, Turkce normalizasyon, k=5 shingling, 128-permutasyonlu MinHash, LSH aday tespiti.
 
-Bu katman tamamen yerel calisir, API anahtari veya internet gerektirmez.
+### 2. Bolum Tespiti (`backend/core/sections.py`)
 
-- `.docx` ve `.pdf` dosyalarindan duz metin cikarir
-- Turkce karakterlere ozel normalizasyon uygular (I/i, noktalama)
-- k=5 kelimelik shingle'lar uretir
-- datasketch.MinHash ile 128 permutasyonlu imza olusturur
-- LSH (Locality-Sensitive Hashing) ile aday ciftleri bulur
-- Jaccard benzerligi ile skor hesaplar (> 0.20 esik)
+Upload sirasinda her dosya icin `detect_sections()` cagrilir. TR + EN regex pattern'leri ile 5 kanon bolum tanir:
+`problem`, `literature`, `results`, `limitations`, `future_work`.
 
-### 2. Pipeline (Katman 2 — Orkestrasyon)
+Sonuc `submissions.sections_json` kolonuna JSON olarak yazilir.
 
-**Calismasi icin gerekenler:** `uv sync` + veritabani olusmus olmali. Ilk calistirmada otomatik olusturulur.
+### 3. Pipeline — Hibrit Orkestrasyon
 
-- Yeni analizi baslatinca eski `similarity_pairs` kayitlarini temizler
-- Tum submission'lari okur, MinHash imzalarini deserialize eder
-- Aday ciftleri ayarlardaki MinHash Jaccard esigine gore LSH ile bulur, eslesen pasajlari lokalize eder
-- Sonuclari `similarity_pairs` tablosuna yazar (50 pasaja kadar)
-- Progress takibi: backend ilerledikce SSE ile UI'a iletilir
+`backend/pipeline/orchestrator.py`:
 
-### 3. Embedding Layer (Katman 3)
+1. **MinHash aday tespiti** → `minhash_scores` sozlugu
+2. **Embedding + semantik esleme** → `semantic_results`
+3. **Bolum embedding** (toplu, LRU-cached model) → `section_embs_by_sub`
+4. **Bolum n-gram** (O(n²) ama ucuz string op) → `section_ngram_pairs`
+5. **TF-IDF cosine** (`sklearn`, sparse, senkron `to_thread`) → `tfidf_scores`
+6. `pair_keys = MinHash ∪ embedding ∪ bolum-n-gram ∪ TF-IDF`
+7. Her pair icin: tum sinyal skorlari, bolum breakdown, LLM (kosul sagliyorsa)
 
-**Calismasi icin gerekenler:**
-1. `uv sync` (sentence-transformers zaten pyproject.toml'da)
-2. Ilk calistirmada ~2 GB model indirir (`intfloat/multilingual-e5-large`)
-3. Model `~/.kopya-tespit/models/` altinda cache'lenir
+### 4. Embedding Layer
 
-Bu katman pipeline'a baglidir:
-- Cumle segmentasyonu (`backend/ai/embeddings.py`)
-- `sentence-transformers` ile yerel embedding vektoru uretimi
-- N×M cosine similarity matrisi (`backend/ai/semantic_match.py`)
-- Ciftin embedding skoru tek bir maksimum cumle skoru degildir; tekil guclu cumle eslesmeleri belge kapsami ile agirliklandirilir
-- `embedding_chunks` tablosuna numpy vektorleri yazma
-- Semantik eslesen pasajlari `kind: "semantic"` olarak UI'a gonderme
+Yerel `sentence-transformers` (`intfloat/multilingual-e5-large`, ~2 GB ilk indirme). Hem cumle embeddingi (genel semantic) hem bolum embeddingi (bolum-duzey semantic) icin ayni LRU-cached model kullanilir.
 
-### 4. LLM Judge (Katman 4)
+### 5. LLM Judge (OpenRouter)
 
-**Calismasi icin gerekenler:**
-1. [OpenRouter](https://openrouter.ai/) uzerinden bir API key (sk-or-v1-...)
-2. Proje kokundeki `.env` dosyasina `KOPYA_TESPIT_OPENROUTER_API_KEY=...` (istege bagli: `KOPYA_TESPIT_LLM_MODEL`, `KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL` ve bkz. `.env.example`)
-3. Ag baglantisi (OpenRouter, OpenAI uyumlu chat-completions API saglar)
+Tetik kosullari: `minhash ≥ 0.15 OR embedding ≥ 0.70 OR bolum_n-gram ≥ 0.50 OR tfidf ≥ 0.75`. API key yoksa atlanir. Kategoriler: `kelime_kopya / paraphrase / ortak_kaynak / rastlanti`.
 
-Uygulanan:
-- `backend/ai/llm_client.py` — OpenRouter chat-completions client (httpx)
-- `backend/ai/llm_judge.py` — JSON parse/validasyon ve kategori map'i
-- `backend/ai/prompts.py` — Turkce prompt sablonlari, JSON sema
-- Hibrit modda her supheli cift icin tek cagri: MinHash + embedding skorlariyla birlikte
-- Tam AI modda her dosya cifti dogrudan OpenRouter'a gonderilir; MinHash/embedding aday filtresi kullanilmaz
-- "Ikisini karsilastir" modu Hibrit ve Tam AI icin iki ayri run kaydi olusturur; UI farkli karar verilen ciftleri gosterir
-- Her analiz run'i ayri saklanir; farkli modeller/zamanlar arasindaki sonuc degisimleri sonradan incelenebilir
-- Tam AI modu `kanitlar` listesindeki AI alintilarini metinde bulup UI'da isaretlemeye calisir
-- Tam AI metin limiti `full_ai_max_chars_per_submission` ayari veya `KOPYA_TESPIT_LLM_FULL_AI_MAX_CHARS_PER_SUBMISSION` ile degisir
-- OpenRouter `429 Too Many Requests` donerse `Retry-After` basligi dikkate alinir; `.env` uzerinden `KOPYA_TESPIT_LLM_MAX_RETRIES`, `KOPYA_TESPIT_LLM_RETRY_*` ve `KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS` ile yavaslatma ayarlanabilir
-- OpenRouter `402 Payment Required` donerse run basarisiz olarak kaydedilir; bu genellikle hesap bakiyesi/kredi/model ucreti sorunudur
-- Kategori: `kelime_kopya` / `paraphrase` / `ortak_kaynak` / `rastlanti`
-- Anonimlestirme: prompt'a ogrenci adi/numarasi gonderilmez
-- API key yoksa LLM adimi atlanir; MinHash/embedding sonuclari yine kaydedilir
+### 6. Veri Modeli
 
-> API key koda veya veritabanina yazilmaz. `.env` dosyasi `.gitignore` icindedir; repo'ya sadece `.env.example` girer.
+Yeni kolonlar (mevcut DB'ye migration ile eklenir):
+- `submissions.sections_json` — bolum metinleri JSON
+- `similarity_pairs.tfidf_score` — TF-IDF cosine
+- `similarity_pairs.max_section_semantic` — en yuksek bolum semantik skoru
+- `similarity_pairs.max_section_ngram` — en yuksek bolum n-gram Jaccard
+- `similarity_pairs.max_section_label` — en yuksek skora sahip bolum adi
+- `similarity_pairs.section_breakdown` — bolum bazinda detay JSON
 
-> Embedding ve LLM bu projede ayri tutulur. OpenRouter embedding sunmaz; bu yuzden vektor uretimi her zaman yerel `sentence-transformers` ile yapilir, sadece LLM yargi cagrilari OpenRouter'a gider.
-
-### 5. Veritabani ve Veri Yolu
+### 7. Veritabani ve Veri Yolu
 
 ```
 ~/.kopya-tespit/
-├── app.db          # SQLite veritabani (6 tablo)
+├── app.db          # SQLite veritabani
 ├── config.json     # Model, threshold ve UI ayarlari (API key icermez)
 ├── uploads/        # Yuklenen dosyalar
 │   └── {assignment_id}/
@@ -183,27 +169,25 @@ Uygulanan:
 ### Ana Ekran
 
 - **Sol sidebar:** Dersler ve odevler listesi
-- **Sag ana panel (iki sutun):**
-  - Sol sutun: Dosya yukleme + analiz + supheli ciftler
-  - Sag sutun: Karsilastirma goruntuleyici
+- **Sag ana panel:**
+  - Sol: Dosya yukleme + analiz + run accordion (oturum oturum ayirilmis ciftler)
+  - Sag: Karsilastirma goruntuleyici (buyutme butonu ile tam ekran modal)
 
 ### Adim Adim
 
-1. **Ders olustur:** Sol menude "Dersler" yanindaki `+` butonu
-2. **Odev olustur:** Secili ders altinda "Odevler" yanindaki `+` butonu
-3. **Dosya yukle:** `.docx` veya `.pdf` dosyalarini surukle birak veya sec
-4. **Analiz modu sec:** "Hibrit hizli", "Tam AI" veya "Ikisini karsilastir" secenegini belirle
-5. **Analizi baslat:** En az 2 dosya yuklendikten sonra "Analizi baslat" butonu
-6. **Sonuclari gor:** "Supheli ciftler" listesinde cikan eslesmeleri incele
-7. **Karsilastir:** `Incele` butonuyla iki metni yan yana ac, eslesen pasajlari gor
-8. **Isaretle:** `Flag` / `Incelendi` butonlariyla durum guncelle
+1. **Ders olustur:** Sol menude `+` butonu
+2. **Odev olustur:** Secili ders altinda `+` butonu
+3. **Dosya yukle:** `.docx` veya `.pdf`
+4. **Analiz modu sec:** Hibrit hizli / Tam AI / Ikisini karsilastir
+5. **Analizi baslat:** En az 2 dosya sonrasi
+6. **Oturuma gore ciftleri gor:** Her analiz run'i kendi accordion basliginda acilip kapanir
+7. **Karsilastir:** `Incele` butonu → sag panelde yan yana metin
+8. **Buyut:** Karsilastirma paneli ustundeki `⤢` ikonu → tam ekran modal
+9. **Isaretle:** `Flag` / `Incelendi` durum guncelle
 
 ### Ayarlar
 
-Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
-- **LLM Saglayici (OpenRouter):** Model adi, API base, env key durumu, max token, temperature, Tam AI karakter limiti
-- **Embedding:** Yerel `sentence-transformers` modeli
-- **Esik Degerleri:** 4 adet threshold slider'i (MinHash, Embedding, LLM tetikleme)
+Navbar disli: LLM model/API base/max token/temperature, embedding modeli, 6 esik degeri (MinHash, Embedding, LLM tetik x2, Bolum n-gram, TF-IDF).
 
 ---
 
@@ -215,24 +199,24 @@ Navbar'daki disli cark simgesinden ayarlar modal'ini ac:
 | GET | `/api/courses` | Tum dersleri listele |
 | POST | `/api/courses` | Ders olustur |
 | GET | `/api/courses/{id}` | Ders detayi + odev listesi |
-| PATCH | `/api/courses/{id}` | Ders guncelle (ad, egitmen) |
+| PATCH | `/api/courses/{id}` | Ders guncelle |
 | DELETE | `/api/courses/{id}` | Ders sil (cascade) |
 | POST | `/api/courses/{id}/assignments` | Odev olustur |
 | GET | `/api/assignments/{id}` | Odev detayi + dosya listesi |
-| PATCH | `/api/assignments/{id}` | Odev guncelle (baslik, aciklama) |
-| DELETE | `/api/assignments/{id}` | Odev sil (dosyalar dahil) |
+| PATCH | `/api/assignments/{id}` | Odev guncelle |
+| DELETE | `/api/assignments/{id}` | Odev sil |
 | POST | `/api/assignments/{id}/submissions` | Dosya yukle (multipart) |
 | DELETE | `/api/submissions/{id}` | Dosya sil |
-| POST | `/api/assignments/{id}/analyze` | Analiz baslat (arka planda); body: `{"mode":"hybrid"}`, `{"mode":"full_ai"}` veya `{"mode":"both"}` |
-| POST | `/api/assignments/{id}/reset-analysis` | Analiz sonucunu sifirla, yuklenen dosyalari koru |
+| POST | `/api/assignments/{id}/analyze` | Analiz baslat; body: `{"mode":"hybrid\|full_ai\|both"}` |
+| POST | `/api/assignments/{id}/reset-analysis` | Analiz sifirla |
 | GET | `/api/assignments/{id}/events` | SSE canli analiz durumu |
 | GET | `/api/assignments/{id}/status` | Analiz durumu + progress |
 | GET | `/api/assignments/{id}/runs` | Analiz run gecmisi |
-| GET | `/api/assignments/{id}/runs/compare` | Son Hibrit ve son Tam AI runlarini karsilastir |
-| GET | `/api/assignments/{id}/pairs` | Supheli cift listesi |
+| GET | `/api/assignments/{id}/runs/compare` | Son Hibrit vs Tam AI karsilastirma |
+| GET | `/api/assignments/{id}/pairs` | Supheli cift listesi (`?run_id=`) |
 | GET | `/api/pairs/{id}` | Cift detayi + tam metin |
 | PATCH | `/api/pairs/{id}` | reviewed/flagged guncelle |
-| GET | `/api/settings` | Ayarlari oku (key'ler maskeli) |
+| GET | `/api/settings` | Ayarlari oku |
 | PUT | `/api/settings` | Ayarlari guncelle |
 | POST | `/api/settings/test-llm` | OpenRouter baglanti testi |
 | POST | `/api/settings/test-embedding` | Yerel embedding modeli testi |
@@ -248,13 +232,12 @@ uv run pytest
 # Lint
 uv run ruff check backend tests
 
-# Frontend build (static export → backend/static/)
+# Frontend build
 npm --prefix frontend run build
 
 # Frontend hot-reload (gelistirme modu)
 npm --prefix frontend run dev        # port 3000
-# Backend ayri terminalde:
-uv run python -m backend.main --dev   # port 8000
+uv run python -m backend.main --dev  # port 8000
 ```
 
 ## Eval / Benchmark
@@ -265,18 +248,15 @@ uv run python -m backend.eval.benchmark --json
 uv run python -m backend.eval.benchmark --threshold 0.15
 ```
 
-Benchmark, `ornek-odevler/` veri setindeki ground truth ciftleri ile MinHash tahminlerini karsilastirir. Embedding ve LLM katmanlari uygulamada calisir; benchmark iskeleti ileride ablation tablosu icin genisletilebilir.
-
 ## Bilinen Sinirlar
 
-- **Direkt kopya / cok yakin kopya:** MinHash ile iyi tespit edilir
-- **Paraphrase:** Embedding/LLM ile aday olarak yakalanir; ilk calistirmada model indirir
-- **LLM degerlendirmesi:** OpenRouter API key girilirse calisir, aksi halde atlanir
-- **Taranmis PDF/OCR:** Desteklenmez
+- **Taranmis PDF / OCR:** Desteklenmez
+- **Bolum tespiti:** Basliksiz veya serbest formatlı odevlerde (`ornek-odevler` gibi) sifir bolum donebilir; diger sinyaller devreye girer
+- **TF-IDF / MinHash:** Cok kisa metinlerde (<200 kelime) sinyal zayif kalabilir
 
 ## Sonraki Adimlar
 
-1. Daha genis ground truth veri seti ile eval kapsamını buyutme
-2. Embedding/LLM ablation sonuclarini benchmark raporuna ekleme
-3. Compare view'da passage navigasyonu
+1. Eval: TF-IDF + bolum sinyallerini ablation tablosuna ekle
+2. UI: Bolum breakdown paneli (hangi bolumun kopya oldugunu goster)
+3. Karsilastirma modali: pasaj navigasyonu (J/K klavye kisayolu)
 4. OCR destegi

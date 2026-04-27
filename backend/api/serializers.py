@@ -67,6 +67,7 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "submission_b_filename": pair.submission_b.filename if pair.submission_b else None,
         "minhash_score": pair.minhash_score,
         "embedding_score": pair.embedding_score,
+        "tfidf_score": pair.tfidf_score,
         "llm_category": pair.llm_category,
         "llm_confidence": pair.llm_confidence,
         "llm_explanation": pair.llm_explanation,

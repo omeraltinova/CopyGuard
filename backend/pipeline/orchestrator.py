@@ -143,13 +143,15 @@ async def run_analysis(
             llm_trigger_minhash = float(thresholds.get("llm_trigger_minhash", 0.15))
             llm_trigger_embedding = float(thresholds.get("llm_trigger_embedding", 0.7))
             section_ngram_threshold = float(thresholds.get("section_ngram", 0.25))
+            tfidf_threshold = float(thresholds.get("tfidf_cosine", 0.6))
             _log.info(
-                "Eşikler: minhash_jaccard=%.2f, embedding_cosine=%.2f, llm_tetik_minhash=%.2f, llm_tetik_embedding=%.2f, section_ngram=%.2f",
+                "Eşikler: minhash=%.2f emb=%.2f llm_mh=%.2f llm_emb=%.2f sec_ng=%.2f tfidf=%.2f",
                 minhash_threshold,
                 embedding_threshold,
                 llm_trigger_minhash,
                 llm_trigger_embedding,
                 section_ngram_threshold,
+                tfidf_threshold,
             )
             minhash_lsh_threshold = min(0.2, max(0.05, minhash_threshold))
             _log.info("Gönderi: %d; MinHash imzası olan: %d", len(submissions), len(signatures))
@@ -241,6 +243,21 @@ async def run_analysis(
                     section_ngram_threshold,
                 )
 
+            # TF-IDF cosine — senkron ve hızlı, to_thread gerektirmez (sparse matrix)
+            tfidf_scores: dict[tuple[str, str], float] = {}
+            try:
+                tfidf_scores = await to_thread(_compute_tfidf_scores, submissions)
+                _log.info(
+                    "TF-IDF cosine hesaplandı: %d çift (eşik %.2f üzeri aday: %d).",
+                    len(tfidf_scores),
+                    tfidf_threshold,
+                    sum(1 for v in tfidf_scores.values() if v >= tfidf_threshold),
+                )
+            except Exception:
+                _log.warning("TF-IDF hesaplaması başarısız, sinyal atlandı.", exc_info=True)
+
+            tfidf_pairs = {key for key, score in tfidf_scores.items() if score >= tfidf_threshold}
+
             assignment.progress = max(assignment.progress or 0.0, 0.1)
             await session.commit()
             publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
@@ -249,10 +266,10 @@ async def run_analysis(
                 key
                 for key, result in semantic_results.items()
                 if result.score >= llm_trigger_embedding or result.strong_match_count >= 3
-            } | section_ngram_pairs
+            } | section_ngram_pairs | tfidf_pairs
             total = max(len(pair_keys), 1)
             _log.info(
-                "Birleşik çift kümesi: %d (MinHash + embedding + bölüm n-gram). Parça işleme: %d adım.",
+                "Birleşik çift kümesi: %d (MinHash + embedding + bölüm n-gram + TF-IDF). Adım: %d.",
                 len(pair_keys),
                 total,
             )
@@ -292,6 +309,7 @@ async def run_analysis(
 
                 minhash_score = minhash_scores.get(pair_key)
                 embedding_score = semantic_result.score if semantic_result is not None else None
+                tfidf_score = tfidf_scores.get(pair_key)
 
                 # Section-level scoring
                 secs_a = sections_by_sub.get(submission_a.id, {})
@@ -318,6 +336,7 @@ async def run_analysis(
                     submission_b_id=submission_b.id,
                     minhash_score=minhash_score,
                     embedding_score=embedding_score,
+                    tfidf_score=tfidf_score,
                     matched_spans=json.dumps(spans, ensure_ascii=False),
                     max_section_semantic=max_section_semantic or None,
                     max_section_ngram=max_section_ngram or None,
@@ -328,6 +347,7 @@ async def run_analysis(
                         (minhash_score or 0) >= minhash_threshold
                         or (embedding_score or 0) >= llm_trigger_embedding
                         or max_section_ngram >= 0.5
+                        or (tfidf_score or 0) >= 0.75
                     ),
                 )
 
@@ -338,15 +358,17 @@ async def run_analysis(
                     llm_trigger_minhash,
                     llm_trigger_embedding,
                     max_section_ngram,
+                    tfidf_score,
                 ):
                     _log.info(
-                        "LLM: çift %d/%d (öğr. A=%s, B=%s) mh=%s emb=%s sec_ng=%s[%s]",
+                        "LLM: çift %d/%d (A=%s B=%s) mh=%s emb=%s tfidf=%s sec_ng=%s[%s]",
                         index,
                         total,
                         submission_map[pair_key[0]].student_name,
                         submission_map[pair_key[1]].student_name,
                         f"{minhash_score:.3f}" if minhash_score is not None else "-",
                         f"{embedding_score:.3f}" if embedding_score is not None else "-",
+                        f"{tfidf_score:.3f}" if tfidf_score is not None else "-",
                         f"{max_section_ngram:.3f}",
                         max_section_label or "-",
                     )
@@ -720,6 +742,7 @@ def _should_call_llm(
     minhash_threshold: float,
     embedding_threshold: float,
     section_ngram: float = 0.0,
+    tfidf_score: float | None = None,
 ) -> bool:
     if not can_llm:
         return False
@@ -727,6 +750,7 @@ def _should_call_llm(
         (minhash_score or 0) >= minhash_threshold
         or (embedding_score or 0) >= embedding_threshold
         or section_ngram >= 0.5
+        or (tfidf_score or 0) >= 0.75
     )
 
 
@@ -918,6 +942,38 @@ async def _compute_section_embeddings_batch(
     for (sub_id, name), vec in zip(flat_keys, normalized):
         result[sub_id][name] = vec
 
+    return result
+
+
+def _compute_tfidf_scores(submissions: list[Submission]) -> dict[tuple[str, str], float]:
+    """Compute TF-IDF cosine similarity for all submission pairs (synchronous, sparse)."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
+    if len(submissions) < 2:
+        return {}
+
+    texts = [sub.extracted_text or "" for sub in submissions]
+    ids = [sub.id for sub in submissions]
+
+    vectorizer = TfidfVectorizer(
+        analyzer="word",
+        ngram_range=(1, 2),
+        min_df=1,
+        max_df=0.95,
+        sublinear_tf=True,
+    )
+    try:
+        matrix = vectorizer.fit_transform(texts)
+    except ValueError:
+        return {}
+
+    sim_matrix = cosine_similarity(matrix)
+    result: dict[tuple[str, str], float] = {}
+    n = len(submissions)
+    for i in range(n):
+        for j in range(i + 1, n):
+            result[_pair_key(ids[i], ids[j])] = float(sim_matrix[i, j])
     return result
 
 

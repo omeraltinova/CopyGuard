@@ -2,8 +2,8 @@
 
 import { ChangeEvent, FormEvent, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, FileUp, Flag, Moon, Pencil, Plus, RefreshCw,
-  Search, Settings, Sun, Trash2, X,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileUp, Flag,
+  Maximize2, Moon, Pencil, Plus, RefreshCw, Search, Settings, Sun, Trash2, X,
 } from 'lucide-react';
 import { apiForm, apiGet, apiJson } from '@/lib/api';
 
@@ -28,12 +28,17 @@ type HighlightRange = { start: number; end: number; kind: SpanKind; score?: numb
 type Span = {
   a_start: number; a_end: number; b_start: number; b_end: number; kind: string; score?: number;
 };
+type SectionScore = { section: string; semantic: number; ngram: number };
 type Pair = {
-  id: string; run_id: string | null; submission_a_name: string; submission_b_name: string;
+  id: string; run_id: string | null;
+  submission_a_name: string; submission_b_name: string;
   submission_a_filename: string; submission_b_filename: string;
-  minhash_score: number | null; embedding_score: number | null;
+  minhash_score: number | null; embedding_score: number | null; tfidf_score: number | null;
   llm_category: string | null; llm_confidence: number | null; llm_explanation: string | null;
-  matched_spans: Span[]; reviewed: boolean; flagged: boolean;
+  matched_spans: Span[];
+  max_section_semantic: number | null; max_section_ngram: number | null;
+  max_section_label: string | null; section_breakdown: SectionScore[];
+  reviewed: boolean; flagged: boolean;
 };
 type PairFilter = 'all' | 'definite_copy' | 'copy_candidate' | 'ai_copy' | 'strong_exact' | 'strong_semantic' | 'flagged' | 'unreviewed';
 type AnalysisMode = 'hybrid' | 'full_ai' | 'both';
@@ -61,13 +66,19 @@ type RunComparison = {
 type AnalyzeResponse = { status: string; assignment_id: string; mode: AnalysisMode; runs: AnalysisRun[] };
 
 type AppSettings = {
-  llm:     { provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing';
+  llm: {
+    provider: string; model: string; api_key: string | null; api_key_source?: 'env' | 'missing';
     api_base: string | null; max_tokens: number; temperature: number; full_ai_max_chars_per_submission: number;
     model_source?: 'env' | 'database'; api_base_source?: 'env' | 'database';
     max_tokens_source?: 'env' | 'database'; temperature_source?: 'env' | 'database';
-    full_ai_max_chars_per_submission_source?: 'env' | 'database' };
-  embedding:{ mode: string; local_model: string; local_model_source?: 'env' | 'database' };
-  thresholds:{ minhash_jaccard: number; embedding_cosine: number; llm_trigger_minhash: number; llm_trigger_embedding: number };
+    full_ai_max_chars_per_submission_source?: 'env' | 'database';
+  };
+  embedding: { mode: string; local_model: string; local_model_source?: 'env' | 'database' };
+  thresholds: {
+    minhash_jaccard: number; embedding_cosine: number;
+    llm_trigger_minhash: number; llm_trigger_embedding: number;
+    section_ngram: number; tfidf_cosine: number;
+  };
 };
 
 /* ------------------------------------------------------------------ */
@@ -75,7 +86,6 @@ type AppSettings = {
 /* ------------------------------------------------------------------ */
 
 export default function Home() {
-  /* ---- state ---- */
   const [courses, setCourses]               = useState<Course[]>([]);
   const [selectedCourseId, setScId]         = useState('');
   const [selectedAssignmentId, setSaId]     = useState('');
@@ -91,6 +101,8 @@ export default function Home() {
   const [pairFilter, setPairFilter]         = useState<PairFilter>('all');
   const [analysisMode, setAnalysisMode]     = useState<AnalysisMode>('hybrid');
   const [selectedPair, setSelectedPair]      = useState<PairDetail | null>(null);
+  const [expandComparison, setExpandComparison] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [files, setFiles]                   = useState<FileList | null>(null);
   const [busy, setBusy]                     = useState(false);
   const [message, setMessage]               = useState('');
@@ -99,12 +111,11 @@ export default function Home() {
   const [editCourseId, setEditCourseId]          = useState('');
   const [editCourseName, setEditCourseName]      = useState('');
   const [editAssignmentId, setEditAssignmentId]  = useState('');
-  const [editAssignmentTitle, setEditAssignmentTitle]= useState('');
+  const [editAssignmentTitle, setEditAssignmentTitle] = useState('');
   const [settingsShow, setSettingsShow]     = useState(false);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  /* theme hydration */
   useEffect(() => {
     const s = localStorage.getItem('theme');
     const prefers = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -115,21 +126,22 @@ export default function Home() {
     localStorage.setItem('theme', dark ? 'dark' : 'light');
   }, [dark]);
 
-  /* load courses once */
-  // refreshCourses her render'da yeni; yalnızca mount'ta getirmek istiyoruz
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnızca ilk yükleme
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void refreshCourses(); }, []);
   useEffect(() => {
-    if (!selectedAssignmentId) { setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId(''); setRunComparison(null); setPairFilter('all'); setSelectedPair(null); return; }
+    if (!selectedAssignmentId) {
+      setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId('');
+      setRunComparison(null); setPairFilter('all'); setSelectedPair(null);
+      return;
+    }
     void refreshAssignment(selectedAssignmentId);
     void refreshRuns(selectedAssignmentId);
     setPairFilter('all');
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- seçim değişince tek yükleme; helper'lar güncel state'i kendileri okuyor
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAssignmentId]);
 
   useEffect(() => {
     if (!selectedAssignmentId || assignment?.status !== 'analyzing') return;
-
     let cancelled = false;
     let finalized = false;
     const source = new EventSource(`/api/assignments/${selectedAssignmentId}/events`);
@@ -146,7 +158,6 @@ export default function Home() {
         apiGet<RunComparison>(`/api/assignments/${selectedAssignmentId}/runs/compare`).catch(() => null),
       ]);
       if (cancelled) return;
-
       startTransition(() => {
         setAssignment(nextAssignment);
         setRuns(nextRuns);
@@ -154,10 +165,9 @@ export default function Home() {
         setPairs(nextPairs);
         setRunComparison(nextComparison);
         if (nextCourse) setCourses(prev => prev.map(c => c.id === nextCourse.id ? nextCourse : c));
-        setSelectedPair(cur => cur && nextPairs.some(pair => pair.id === cur.id) ? cur : null);
+        setSelectedPair(cur => cur && nextPairs.some(p => p.id === cur.id) ? cur : null);
       });
-
-      if (status.status === 'completed') setMessage('Analiz tamamlandı, sonuçlar güncellendi.');
+      if (status.status === 'completed') setMessage('Analiz tamamlandı.');
       else if (status.status === 'failed') setError('Analiz başarısız oldu.');
       else if (status.status === 'draft') setMessage('Analiz sıfırlandı.');
     }
@@ -165,42 +175,28 @@ export default function Home() {
     function handleStatus(event: MessageEvent<string>) {
       const status = JSON.parse(event.data) as AnalysisStatus;
       if (status.id !== selectedAssignmentId || cancelled) return;
-
       if (status.status === 'completed' || status.status === 'failed' || status.status === 'draft') {
-        finalized = true;
-        source.close();
-        void refreshAfterFinalStatus(status);
-        return;
+        finalized = true; source.close(); void refreshAfterFinalStatus(status); return;
       }
-
       startTransition(() => {
         setAssignment(cur => cur && cur.id === selectedAssignmentId
-          ? {...cur, status: status.status, progress: status.progress}
-          : cur);
+          ? { ...cur, status: status.status, progress: status.progress } : cur);
       });
     }
 
     source.addEventListener('status', handleStatus as EventListener);
     source.onerror = () => {
-      if (!cancelled && !finalized) {
-        setError('Analiz canlı bağlantısı koptu. Yeniden denemek için sayfayı yenileyebilir veya analizi sıfırlayabilirsiniz.');
-      }
+      if (!cancelled && !finalized)
+        setError('Analiz canlı bağlantısı koptu. Yenilemeyi veya analizi sıfırlamayı deneyin.');
       source.close();
     };
-
-    return () => {
-      cancelled = true;
-      source.removeEventListener('status', handleStatus as EventListener);
-      source.close();
-    };
+    return () => { cancelled = true; source.removeEventListener('status', handleStatus as EventListener); source.close(); };
   }, [assignment?.status, selectedAssignmentId, selectedCourseId]);
 
-  /* toast auto-dismiss */
   useEffect(() => { (message || error) ? startToast() : undefined; }, [message, error]);
   function startToast() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => { setMessage(''); setError(''); }, 4500);
-    return () => clearTimeout(toastTimer.current);
   }
 
   const selectedCourse = useMemo(() => courses.find(c => c.id === selectedCourseId), [courses, selectedCourseId]);
@@ -229,9 +225,8 @@ export default function Home() {
   }
   async function refreshRuns(aid: string, preferredRunId = selectedRunId) {
     const data = await apiGet<AnalysisRun[]>(`/api/assignments/${aid}/runs`);
-    const nextRunId = (preferredRunId && data.some(run => run.id === preferredRunId))
-      ? preferredRunId
-      : data[0]?.id ?? '';
+    const nextRunId = (preferredRunId && data.some(r => r.id === preferredRunId))
+      ? preferredRunId : data[0]?.id ?? '';
     setRuns(data);
     setSelectedRunId(nextRunId);
     await refreshPairs(aid, nextRunId);
@@ -249,38 +244,42 @@ export default function Home() {
   }
 
   /* ---- actions ---- */
-  async function createCourse(e: FormEvent) { e.preventDefault();
+  async function createCourse(e: FormEvent) {
+    e.preventDefault();
     await runAction(async () => {
-      const c = await apiJson<Course>('/api/courses','POST',{name:courseName});
+      const c = await apiJson<Course>('/api/courses', 'POST', { name: courseName });
       setCourseName(''); setShowCIn(false); setScId(c.id);
       await refreshCourses(); setMessage('Ders oluşturuldu.');
     });
   }
-  async function createAssignment(e: FormEvent) { e.preventDefault();
+  async function createAssignment(e: FormEvent) {
+    e.preventDefault();
     if (!selectedCourseId) return;
     await runAction(async () => {
-      const a = await apiJson<Assignment>(`/api/courses/${selectedCourseId}/assignments`,'POST',{title:assignmentTitle});
+      const a = await apiJson<Assignment>(`/api/courses/${selectedCourseId}/assignments`, 'POST', { title: assignmentTitle });
       setAtitle(''); setShowAIn(false); setSaId(a.id);
       await refreshSelCourse(); setMessage('Ödev oluşturuldu.');
     });
   }
-  async function deleteCourse(cid: string, ev: React.MouseEvent) { ev.stopPropagation();
+  async function deleteCourse(cid: string, ev: React.MouseEvent) {
+    ev.stopPropagation();
     await runAction(async () => {
-      await apiJson(`/api/courses/${cid}`,'DELETE');
+      await apiJson(`/api/courses/${cid}`, 'DELETE');
       if (selectedCourseId === cid) { setScId(''); setSaId(''); setAssignment(null); setPairs([]); setSelectedPair(null); }
       await refreshCourses(); setMessage('Ders silindi.');
     });
   }
-  async function deleteAssignment(aid: string, ev: React.MouseEvent) { ev.stopPropagation();
+  async function deleteAssignment(aid: string, ev: React.MouseEvent) {
+    ev.stopPropagation();
     await runAction(async () => {
-      await apiJson(`/api/assignments/${aid}`,'DELETE');
+      await apiJson(`/api/assignments/${aid}`, 'DELETE');
       if (selectedAssignmentId === aid) { setSaId(''); setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId(''); setRunComparison(null); setSelectedPair(null); }
       await refreshSelCourse(); setMessage('Ödev silindi.');
     });
   }
   async function deleteSubmission(sid: string) {
     await runAction(async () => {
-      await apiJson(`/api/submissions/${sid}`,'DELETE');
+      await apiJson(`/api/submissions/${sid}`, 'DELETE');
       if (selectedAssignmentId) { await refreshAssignment(selectedAssignmentId); await refreshSelCourse(); }
       setMessage('Dosya silindi.');
     });
@@ -288,24 +287,26 @@ export default function Home() {
   async function renameCourse(cid: string) {
     if (!editCourseName.trim()) return;
     await runAction(async () => {
-      await apiJson(`/api/courses/${cid}`,'PATCH',{name:editCourseName});
+      await apiJson(`/api/courses/${cid}`, 'PATCH', { name: editCourseName });
       setEditCourseId(''); setEditCourseName(''); await refreshCourses(); setMessage('Ders adı güncellendi.');
     });
   }
   async function renameAssignment(aid: string) {
     if (!editAssignmentTitle.trim()) return;
     await runAction(async () => {
-      await apiJson(`/api/assignments/${aid}`,'PATCH',{title:editAssignmentTitle});
+      await apiJson(`/api/assignments/${aid}`, 'PATCH', { title: editAssignmentTitle });
       setEditAssignmentId(''); setEditAssignmentTitle('');
       if (selectedAssignmentId === aid) await refreshAssignment(aid);
       await refreshSelCourse(); setMessage('Ödev adı güncellendi.');
     });
   }
-  async function uploadFiles(e: FormEvent) { e.preventDefault();
+  async function uploadFiles(e: FormEvent) {
+    e.preventDefault();
     if (!selectedAssignmentId || !files?.length) return;
     await runAction(async () => {
-      const fd = new FormData(); Array.from(files).forEach(f => fd.append('files',f));
-      await apiForm(`/api/assignments/${selectedAssignmentId}/submissions`,fd);
+      const fd = new FormData();
+      Array.from(files).forEach(f => fd.append('files', f));
+      await apiForm(`/api/assignments/${selectedAssignmentId}/submissions`, fd);
       setRuns([]); setSelectedRunId(''); setRunComparison(null); setPairs([]); setSelectedPair(null);
       setFiles(null); await refreshAssignment(selectedAssignmentId); await refreshSelCourse();
       setMessage('Dosyalar yüklendi.');
@@ -314,59 +315,54 @@ export default function Home() {
   async function analyze() {
     if (!selectedAssignmentId) return;
     await runAction(async () => {
-      const response = await apiJson<AnalyzeResponse>(`/api/assignments/${selectedAssignmentId}/analyze`,'POST',{mode: analysisMode});
-      setSelectedPair(null);
-      setPairs([]);
-      setRuns(response.runs);
-      setSelectedRunId(response.runs[0]?.id ?? '');
-      setRunComparison(null);
-      setAssignment(cur => cur ? {...cur, status: 'analyzing', progress: 0} : cur);
+      const response = await apiJson<AnalyzeResponse>(`/api/assignments/${selectedAssignmentId}/analyze`, 'POST', { mode: analysisMode });
+      setSelectedPair(null); setPairs([]); setRuns(response.runs);
+      setSelectedRunId(response.runs[0]?.id ?? ''); setRunComparison(null);
+      setAssignment(cur => cur ? { ...cur, status: 'analyzing', progress: 0 } : cur);
       await refreshSelCourse();
-      setMessage(analysisMode === 'both' ? 'Hibrit + Tam AI analizi başlatıldı.' : analysisMode === 'full_ai' ? 'Tam AI analizi başlatıldı.' : 'Hibrit analiz başlatıldı.');
+      setMessage(
+        analysisMode === 'both' ? 'Hibrit + Tam AI analizi başlatıldı.' :
+        analysisMode === 'full_ai' ? 'Tam AI analizi başlatıldı.' : 'Hibrit analiz başlatıldı.'
+      );
     });
   }
   async function resetAnalysis() {
     if (!selectedAssignmentId) return;
     const ok = window.confirm('Analiz durumu, eşleşme sonuçları ve işaretlemeler sıfırlansın mı? Yüklenen dosyalar kalır.');
     if (!ok) return;
-
     await runAction(async () => {
-      const reset = await apiJson<Assignment>(`/api/assignments/${selectedAssignmentId}/reset-analysis`,'POST');
-      setAssignment(reset);
-      setPairs([]);
-      setRuns([]);
-      setSelectedRunId('');
-      setRunComparison(null);
-      setSelectedPair(null);
-      await refreshSelCourse();
-      setMessage('Analiz sıfırlandı. Baştan başlatabilirsiniz.');
+      const reset = await apiJson<Assignment>(`/api/assignments/${selectedAssignmentId}/reset-analysis`, 'POST');
+      setAssignment(reset); setPairs([]); setRuns([]); setSelectedRunId('');
+      setRunComparison(null); setSelectedPair(null);
+      await refreshSelCourse(); setMessage('Analiz sıfırlandı.');
     });
   }
   async function openPair(pid: string) {
     await runAction(async () => {
       setSelectedPair(await apiGet<PairDetail>(`/api/pairs/${pid}`));
-      setMessage('Eşleşme detayı açıldı.');
     });
   }
   async function updatePair(pid: string, patch: Partial<Pair>) {
     await runAction(async () => {
-      await apiJson(`/api/pairs/${pid}`,'PATCH',patch);
+      await apiJson(`/api/pairs/${pid}`, 'PATCH', patch);
       if (selectedAssignmentId) await refreshPairs(selectedAssignmentId, selectedRunId);
-      if (selectedPair?.id===pid) setSelectedPair({...selectedPair,...patch});
+      if (selectedPair?.id === pid) setSelectedPair({ ...selectedPair, ...patch });
     });
   }
-
   async function selectRun(runId: string) {
     if (!selectedAssignmentId) return;
+    if (runId === selectedRunId) {
+      setSelectedRunId('');
+      setPairs([]);
+      return;
+    }
     setSelectedRunId(runId);
     setSelectedPair(null);
     await refreshPairs(selectedAssignmentId, runId);
   }
 
-  /* select course (with assignment-count safe) */
   const selectCourse = useCallback(async (cid: string) => {
-    setScId(cid); setSaId('');
-    setRuns([]); setSelectedRunId(''); setRunComparison(null);
+    setScId(cid); setSaId(''); setRuns([]); setSelectedRunId(''); setRunComparison(null);
     const d = await apiGet<Course>(`/api/courses/${cid}`);
     setCourses(prev => prev.map(c => c.id === d.id ? d : c));
   }, []);
@@ -377,7 +373,6 @@ export default function Home() {
       {/* NAVBAR */}
       <nav className="sticky top-0 z-20 border-b border-ink/15 bg-paper/90 px-4 py-2 backdrop-blur-sm lg:px-6 dark:border-text-primary-dark/15 dark:bg-surface-dark/90">
         <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4">
-          {/* brand */}
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark">
               <Search className="h-4 w-4" />
@@ -388,7 +383,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* breadcrumb */}
           <div className="hidden min-w-0 flex-1 items-center gap-1.5 text-sm md:flex">
             <span className={selectedCourse ? 'font-medium' : 'text-ink/40 dark:text-text-primary-dark/40'}>
               {selectedCourse?.name ?? 'Ders seçilmedi'}
@@ -396,27 +390,27 @@ export default function Home() {
             {assignment && (
               <>
                 <span className="text-ink/30 dark:text-text-primary-dark/30">·</span>
-                <span className="font-medium truncate">{assignment.title}</span>
+                <span className="truncate font-medium">{assignment.title}</span>
                 <StatusBadge status={assignment.status} />
               </>
             )}
           </div>
 
-          {/* actions */}
           <div className="flex shrink-0 items-center gap-1.5">
-            <IconBtn onClick={() => setDark(v=>!v)} title="Tema değiştir">
+            <IconBtn onClick={() => setDark(v => !v)} title="Tema değiştir">
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </IconBtn>
-            <IconBtn onClick={() => { setSettingsShow(true); }} title="Ayarlar">
+            <IconBtn onClick={() => setSettingsShow(true)} title="Ayarlar">
               <Settings className="h-4 w-4" />
             </IconBtn>
             <IconBtn onClick={() => void refreshCourses()} title="Yenile">
               <RefreshCw className="h-4 w-4" />
             </IconBtn>
-            <button className="rounded bg-ink px-3 py-1.5 text-[11px] font-medium text-paper transition hover:bg-ink/80 dark:bg-text-primary-dark dark:text-surface-dark dark:hover:opacity-80"
+            <button
+              className="rounded bg-ink px-3 py-1.5 text-[11px] font-medium text-paper transition hover:bg-ink/80 dark:bg-text-primary-dark dark:text-surface-dark dark:hover:opacity-80"
               onClick={async () => {
-                try { const r = await apiGet<{ok:boolean}>('/api/health'); setMessage(r.ok ? 'Health: OK' : 'Health: FAIL'); }
-                catch { setError('Health: baglanti yok'); }
+                try { const r = await apiGet<{ ok: boolean }>('/api/health'); setMessage(r.ok ? 'Health: OK' : 'Health: FAIL'); }
+                catch { setError('Health: bağlantı yok'); }
               }}>
               Health
             </button>
@@ -425,41 +419,55 @@ export default function Home() {
       </nav>
 
       {/* MAIN LAYOUT */}
-      <div className="mx-auto grid max-w-[1800px] lg:grid-cols-[15rem_1fr]">
+      <div className={`mx-auto grid max-w-[1800px] transition-[grid-template-columns] duration-200 ${sidebarCollapsed ? 'lg:grid-cols-[2.5rem_1fr]' : 'lg:grid-cols-[15rem_1fr]'}`}>
         {/* SIDEBAR */}
         <aside className="flex flex-col border-b border-ink/10 bg-parchment/30 lg:sticky lg:top-[53px] lg:h-[calc(100vh-53px)] lg:border-b-0 lg:border-r dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
-          <div className="flex-1 overflow-y-auto p-3">
+          {/* Sidebar toggle button (desktop) */}
+          <button
+            className="hidden lg:flex items-center justify-center h-9 w-full border-b border-ink/10 text-ink/40 transition hover:bg-ink/5 hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/5 dark:hover:text-text-primary-dark"
+            onClick={() => setSidebarCollapsed(v => !v)}
+            title={sidebarCollapsed ? 'Menüyü aç' : 'Menüyü küçült'}>
+            {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+
+          {/* Mobile toggle bar */}
+          <button
+            className="lg:hidden flex items-center gap-2 border-b border-ink/10 px-3 py-2 text-xs text-ink/50 transition hover:bg-ink/5 dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/5"
+            onClick={() => setSidebarCollapsed(v => !v)}>
+            {sidebarCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5 rotate-90" />}
+            {sidebarCollapsed ? 'Menüyü göster' : 'Menüyü gizle'}
+          </button>
+
+          <div className={`flex-1 overflow-y-auto p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
             {/* courses */}
             <div className="mb-5">
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-[10px] font-bold uppercase tracking-[0.2em] text-moss dark:text-brass">Dersler</h2>
-                <IconBtnSm onClick={() => setShowCIn(v=>!v)} title="Yeni ders">
+                <IconBtnSm onClick={() => setShowCIn(v => !v)} title="Yeni ders">
                   {showCourseInput ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                 </IconBtnSm>
               </div>
               {showCourseInput && (
-                <form className="mb-2 flex gap-1.5" onSubmit={e=>void createCourse(e)}>
-                  <input autoFocus className="min-w-0 flex-1 rounded border border-ink/20 bg-paper px-2 py-1.5 text-xs outline-none transition focus:border-ink/50 dark:border-text-primary-dark/20 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" placeholder="Ders adı" value={courseName} onChange={e=>setCourseName(e.target.value)} />
-                  <button className="rounded bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy||!courseName.trim()}>Ekle</button>
+                <form className="mb-2 flex gap-1.5" onSubmit={e => void createCourse(e)}>
+                  <input autoFocus className="min-w-0 flex-1 rounded border border-ink/20 bg-paper px-2 py-1.5 text-xs outline-none transition focus:border-ink/50 dark:border-text-primary-dark/20 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" placeholder="Ders adı" value={courseName} onChange={e => setCourseName(e.target.value)} />
+                  <button className="rounded bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy || !courseName.trim()}>Ekle</button>
                 </form>
               )}
               <div className="space-y-0.5">
                 {courses.map(course => (
-                  <div key={course.id} className={`group flex items-center rounded border transition ${
-                    selectedCourseId===course.id ? 'border-ink bg-paper dark:border-text-primary-dark dark:bg-surface-dark' : 'border-transparent hover:border-ink/20 dark:hover:border-text-primary-dark/20'
-                  }`}>
-                    {editCourseId===course.id ? (
-                      <form className="flex flex-1 items-center px-2 py-1" onSubmit={e=>{e.preventDefault();void renameCourse(course.id)}}>
-                        <input autoFocus className="w-full bg-transparent text-xs outline-none" value={editCourseName} onChange={e=>setEditCourseName(e.target.value)} onBlur={()=>void renameCourse(course.id)} onKeyDown={e=>{      if(e.key==='Escape'){setEditCourseId('');setEditCourseName('')}}} />
+                  <div key={course.id} className={`group flex items-center rounded border transition ${selectedCourseId === course.id ? 'border-ink bg-paper dark:border-text-primary-dark dark:bg-surface-dark' : 'border-transparent hover:border-ink/20 dark:hover:border-text-primary-dark/20'}`}>
+                    {editCourseId === course.id ? (
+                      <form className="flex flex-1 items-center px-2 py-1" onSubmit={e => { e.preventDefault(); void renameCourse(course.id); }}>
+                        <input autoFocus className="w-full bg-transparent text-xs outline-none" value={editCourseName} onChange={e => setEditCourseName(e.target.value)} onBlur={() => void renameCourse(course.id)} onKeyDown={e => { if (e.key === 'Escape') { setEditCourseId(''); setEditCourseName(''); } }} />
                       </form>
                     ) : (
-                      <button className="flex flex-1 items-center justify-between px-2.5 py-2 text-left text-xs" onClick={()=>void selectCourse(course.id)}>
+                      <button className="flex flex-1 items-center justify-between px-2.5 py-2 text-left text-xs" onClick={() => void selectCourse(course.id)}>
                         <span className="truncate font-medium">{course.name}</span>
                         <span className="ml-1.5 shrink-0 rounded-full bg-ink/10 px-1.5 py-0.5 text-[10px] tabular-nums dark:bg-text-primary-dark/10">{course.assignment_count}</span>
                       </button>
                     )}
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev=>{ev.stopPropagation();setEditCourseId(course.id);setEditCourseName(course.name)}} title="Yeniden adlandır"><Pencil className="h-3 w-3" /></button>
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev=>void deleteCourse(course.id,ev)} title="Sil"><Trash2 className="h-3 w-3" /></button>
+                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => { ev.stopPropagation(); setEditCourseId(course.id); setEditCourseName(course.name); }} title="Yeniden adlandır"><Pencil className="h-3 w-3" /></button>
+                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => void deleteCourse(course.id, ev)} title="Sil"><Trash2 className="h-3 w-3" /></button>
                   </div>
                 ))}
               </div>
@@ -469,27 +477,25 @@ export default function Home() {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-[10px] font-bold uppercase tracking-[0.2em] text-moss dark:text-brass">Ödevler</h2>
-                <IconBtnSm onClick={() => setShowAIn(v=>!v)} disabled={!selectedCourseId} title="Yeni ödev">
+                <IconBtnSm onClick={() => setShowAIn(v => !v)} disabled={!selectedCourseId} title="Yeni ödev">
                   {showAssignmentInput ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                 </IconBtnSm>
               </div>
               {showAssignmentInput && (
-                <form className="mb-2 flex gap-1.5" onSubmit={e=>void createAssignment(e)}>
-                  <input autoFocus className="min-w-0 flex-1 rounded border border-ink/20 bg-paper px-2 py-1.5 text-xs outline-none transition focus:border-ink/50 dark:border-text-primary-dark/20 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" placeholder="Ödev başlığı" value={assignmentTitle} onChange={e=>setAtitle(e.target.value)} />
-                  <button className="rounded bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy||!assignmentTitle.trim()||!selectedCourseId}>Ekle</button>
+                <form className="mb-2 flex gap-1.5" onSubmit={e => void createAssignment(e)}>
+                  <input autoFocus className="min-w-0 flex-1 rounded border border-ink/20 bg-paper px-2 py-1.5 text-xs outline-none transition focus:border-ink/50 dark:border-text-primary-dark/20 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" placeholder="Ödev başlığı" value={assignmentTitle} onChange={e => setAtitle(e.target.value)} />
+                  <button className="rounded bg-ink px-2.5 py-1.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy || !assignmentTitle.trim() || !selectedCourseId}>Ekle</button>
                 </form>
               )}
               <div className="space-y-0.5">
-                {(selectedCourse?.assignments??[]).map(item => (
-                  <div key={item.id} className={`group flex items-center rounded border transition ${
-                    selectedAssignmentId===item.id ? 'border-ember bg-paper dark:border-ember/70 dark:bg-surface-dark' : 'border-transparent hover:border-ink/20 dark:hover:border-text-primary-dark/20'
-                  }`}>
-                    {editAssignmentId===item.id ? (
-                      <form className="flex flex-1 items-center px-2 py-1" onSubmit={e=>{e.preventDefault();void renameAssignment(item.id)}}>
-                        <input autoFocus className="w-full bg-transparent text-xs outline-none" value={editAssignmentTitle} onChange={e=>setEditAssignmentTitle(e.target.value)} onBlur={()=>void renameAssignment(item.id)} onKeyDown={e=>{      if(e.key==='Escape'){setEditAssignmentId('');setEditAssignmentTitle('')}}} />
+                {(selectedCourse?.assignments ?? []).map(item => (
+                  <div key={item.id} className={`group flex items-center rounded border transition ${selectedAssignmentId === item.id ? 'border-ember bg-paper dark:border-ember/70 dark:bg-surface-dark' : 'border-transparent hover:border-ink/20 dark:hover:border-text-primary-dark/20'}`}>
+                    {editAssignmentId === item.id ? (
+                      <form className="flex flex-1 items-center px-2 py-1" onSubmit={e => { e.preventDefault(); void renameAssignment(item.id); }}>
+                        <input autoFocus className="w-full bg-transparent text-xs outline-none" value={editAssignmentTitle} onChange={e => setEditAssignmentTitle(e.target.value)} onBlur={() => void renameAssignment(item.id)} onKeyDown={e => { if (e.key === 'Escape') { setEditAssignmentId(''); setEditAssignmentTitle(''); } }} />
                       </form>
                     ) : (
-                      <button className="flex flex-1 flex-col px-2.5 py-2 text-left text-xs" onClick={()=>setSaId(item.id)}>
+                      <button className="flex flex-1 flex-col px-2.5 py-2 text-left text-xs" onClick={() => setSaId(item.id)}>
                         <span className="truncate font-medium">{item.title}</span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-ink/50 dark:text-text-primary-dark/50">
                           {item.submission_count} dosya · {item.pair_count} çift
@@ -497,25 +503,23 @@ export default function Home() {
                         </span>
                       </button>
                     )}
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev=>{ev.stopPropagation();setEditAssignmentId(item.id);setEditAssignmentTitle(item.title)}} title="Yeniden adlandır"><Pencil className="h-3 w-3" /></button>
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev=>void deleteAssignment(item.id,ev)} title="Sil"><Trash2 className="h-3 w-3" /></button>
+                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => { ev.stopPropagation(); setEditAssignmentId(item.id); setEditAssignmentTitle(item.title); }} title="Yeniden adlandır"><Pencil className="h-3 w-3" /></button>
+                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => void deleteAssignment(item.id, ev)} title="Sil"><Trash2 className="h-3 w-3" /></button>
                   </div>
                 ))}
               </div>
             </div>
           </div>
 
-          {/* sidebar footer */}
-          <div className="border-t border-ink/10 px-3 py-2 dark:border-text-primary-dark/10">
+          <div className={`border-t border-ink/10 px-3 py-2 dark:border-text-primary-dark/10 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
             <p className="text-[10px] text-ink/40 dark:text-text-primary-dark/40">
-              {courses.length} ders · {courses.reduce((s,c)=>s+c.assignment_count,0)} ödev
+              {courses.length} ders · {courses.reduce((s, c) => s + c.assignment_count, 0)} ödev
             </p>
           </div>
         </aside>
 
         {/* MAIN CONTENT */}
         <section className="min-w-0 p-4 lg:p-6">
-          {/* content grid */}
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,0.85fr)]">
             {/* LEFT */}
             <section className="space-y-5">
@@ -527,69 +531,56 @@ export default function Home() {
                   <div className="space-y-4">
                     <div className="grid gap-2 sm:grid-cols-4">
                       <Metric label="Durum" value={assignment.status} />
-                      <Metric label="İlerleme" value={`${Math.round(assignment.progress*100)}%`} />
+                      <Metric label="İlerleme" value={`${Math.round(assignment.progress * 100)}%`} />
                       <Metric label="Dosya" value={String(assignment.submission_count)} />
                       <Metric label="Çift" value={String(assignment.pair_count)} />
                     </div>
-                    {assignment.status==='analyzing' && (
+                    {assignment.status === 'analyzing' && (
                       <div className="h-1.5 w-full overflow-hidden rounded-full border border-ink/10 bg-parchment/60 dark:border-text-primary-dark/10 dark:bg-panel-dark/60">
-                        <div className="h-full rounded-full bg-ember transition-all duration-700 ease-out dark:bg-ember/80" style={{width:`${Math.round(assignment.progress*100)}%`}} />
+                        <div className="h-full rounded-full bg-ember transition-all duration-700 ease-out dark:bg-ember/80" style={{ width: `${Math.round(assignment.progress * 100)}%` }} />
                       </div>
                     )}
-                    <form className="flex flex-col gap-2 sm:flex-row" onSubmit={e=>void uploadFiles(e)}>
-                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf" multiple onChange={(e:ChangeEvent<HTMLInputElement>)=>setFiles(e.target.files)} />
-                      <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy||!files?.length}><FileUp className="mr-1.5 inline h-4 w-4" />Yükle</button>
+                    <form className="flex flex-col gap-2 sm:flex-row" onSubmit={e => void uploadFiles(e)}>
+                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf" multiple onChange={(e: ChangeEvent<HTMLInputElement>) => setFiles(e.target.files)} />
+                      <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy || !files?.length}>
+                        <FileUp className="mr-1.5 inline h-4 w-4" />Yükle
+                      </button>
                     </form>
                     <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
                       <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-moss dark:text-brass">Analiz modu</p>
                       <div className="grid gap-2 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          className={`rounded border px-3 py-2 text-left transition ${
-                            analysisMode === 'hybrid'
-                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
-                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
-                          }`}
-                          onClick={() => setAnalysisMode('hybrid')}
-                        >
-                          <strong className="block text-xs">Hibrit hızlı</strong>
-                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">MinHash + embedding ile aday bulur, AI sadece şüpheli çiftleri yorumlar.</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`rounded border px-3 py-2 text-left transition ${
-                            analysisMode === 'full_ai'
-                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
-                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
-                          }`}
-                          onClick={() => setAnalysisMode('full_ai')}
-                        >
-                          <strong className="block text-xs">Tam AI</strong>
-                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">Her dosya çiftini doğrudan OpenRouter modeline gönderir; daha yavaş ve maliyetlidir.</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`rounded border px-3 py-2 text-left transition ${
-                            analysisMode === 'both'
-                              ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
-                              : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
-                          }`}
-                          onClick={() => setAnalysisMode('both')}
-                        >
-                          <strong className="block text-xs">İkisini karşılaştır</strong>
-                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını gösterir.</span>
-                        </button>
+                        {([
+                          ['hybrid', 'Hibrit hızlı', 'MinHash + TF-IDF + embedding + bölüm ile aday bulur; AI sadece şüpheli çiftleri yorumlar.'],
+                          ['full_ai', 'Tam AI', 'Her dosya çiftini doğrudan OpenRouter modeline gönderir; daha yavaş ve maliyetlidir.'],
+                          ['both', 'İkisini karşılaştır', 'Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını oturum görünümünde gösterir.'],
+                        ] as const).map(([mode, label, desc]) => (
+                          <button key={mode} type="button"
+                            className={`rounded border px-3 py-2 text-left transition ${analysisMode === mode ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15' : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'}`}
+                            onClick={() => setAnalysisMode(mode)}>
+                            <strong className="block text-xs">{label}</strong>
+                            <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">{desc}</span>
+                          </button>
+                        ))}
                       </div>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy||assignment.status==='analyzing'||assignment.submission_count<2} onClick={()=>void analyze()}><Search className="mr-1.5 inline h-4 w-4" />{analysisButtonText(assignment.status, analysisMode)}</button>
-                      <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy||(assignment.status==='draft'&&pairs.length===0)} onClick={()=>void resetAnalysis()}><RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla</button>
+                      <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy || assignment.status === 'analyzing' || assignment.submission_count < 2} onClick={() => void analyze()}>
+                        <Search className="mr-1.5 inline h-4 w-4" />{analysisButtonText(assignment.status, analysisMode)}
+                      </button>
+                      <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy || (assignment.status === 'draft' && pairs.length === 0)} onClick={() => void resetAnalysis()}>
+                        <RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla
+                      </button>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {(assignment.submissions??[]).map(sub => (
+                      {(assignment.submissions ?? []).map(sub => (
                         <div key={sub.id} className="group flex items-center justify-between rounded border border-ink/10 bg-paper px-3 py-2 text-sm transition dark:border-text-primary-dark/10 dark:bg-surface-dark">
-                          <div className="min-w-0"><strong className="text-xs sm:text-sm">{sub.student_name}</strong><span className="block truncate text-[11px] text-ink/50 dark:text-text-primary-dark/50">{sub.filename}</span></div>
-                          <button className="ml-1 shrink-0 rounded p-1.5 text-ink/20 opacity-0 transition hover:text-ember group-hover:opacity-100 dark:text-text-primary-dark/20 dark:hover:text-ember" onClick={()=>void deleteSubmission(sub.id)} title="Sil"><Trash2 className="h-3.5 w-3.5" /></button>
+                          <div className="min-w-0">
+                            <strong className="text-xs sm:text-sm">{sub.student_name}</strong>
+                            <span className="block truncate text-[11px] text-ink/50 dark:text-text-primary-dark/50">{sub.filename}</span>
+                          </div>
+                          <button className="ml-1 shrink-0 rounded p-1.5 text-ink/20 opacity-0 transition hover:text-ember group-hover:opacity-100 dark:text-text-primary-dark/20 dark:hover:text-ember" onClick={() => void deleteSubmission(sub.id)} title="Sil">
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -597,115 +588,51 @@ export default function Home() {
                 )}
               </Panel>
 
-              {/* Pairs */}
+              {/* Pairs — run accordion */}
               <Panel title="Şüpheli çiftler">
-                {runs.length===0 && pairs.length===0 ? (
-                  <EmptyState text="Analiz tamamlanınca şüpheli çiftler burada listelenir." />
+                {runs.length === 0 && pairs.length === 0 ? (
+                  <EmptyState text="Analiz tamamlanınca her oturum kendi bölümünde listelenir." />
                 ) : (
                   <div className="space-y-2">
-                    {runs.length > 0 && (
-                      <RunHistory
-                        runs={runs}
-                        selectedRunId={selectedRunId}
-                        comparison={runComparison}
-                        onSelectRun={runId => void selectRun(runId)}
-                        onOpenPair={pairId => void openPair(pairId)}
+                    {runs.map(run => (
+                      <RunAccordionItem
+                        key={run.id}
+                        run={run}
+                        isExpanded={selectedRunId === run.id}
+                        pairs={selectedRunId === run.id ? pairs : []}
+                        pairFilter={selectedRunId === run.id ? pairFilter : 'all'}
+                        pairStats={selectedRunId === run.id ? pairStats : null}
+                        visiblePairs={selectedRunId === run.id ? visiblePairs : []}
+                        onToggle={() => void selectRun(run.id)}
+                        onFilterChange={setPairFilter}
+                        onOpenPair={pid => void openPair(pid)}
+                        onUpdatePair={(pid, patch) => void updatePair(pid, patch)}
                       />
-                    )}
-                    {pairs.length===0 ? (
-                      <EmptyState text="Seçili run için kayıtlı çift yok. Run başarısızsa hata mesajını üstte kontrol edin." />
-                    ) : <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
-                      <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                        {PAIR_FILTERS.map(filter => (
-                          <button
-                            key={filter.key}
-                            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-                              pairFilter === filter.key
-                                ? 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'
-                                : 'bg-paper text-ink/60 hover:bg-ink/5 dark:bg-surface-dark dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark/10'
-                            }`}
-                            onClick={() => setPairFilter(filter.key)}
-                          >
-                            {filter.label} <span className="ml-1 tabular-nums opacity-70">{pairFilterCount(pairStats, filter.key)}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <div className="space-y-1 text-[11px] text-ink/45 dark:text-text-primary-dark/45">
-                        <p><strong>Yüksek olasılıklı kopya:</strong> AI kelime kopyası veya çok güçlü birebir skor/kanıt; nihai karar için yine inceleyin.</p>
-                        <p><strong>Kopya adayı:</strong> AI kelime kopyası/paraphrase, flagli, MinHash ≥ %30 veya embedding ≥ %70 olan çiftler.</p>
-                        <p><strong>Birebir güçlü:</strong> kelime dizisi örtüşmesi yüksek; <strong>Anlamsal güçlü:</strong> anlam benzerliği yüksek, birebir metin olmayabilir.</p>
-                      </div>
-                    </div>}
-                    {pairs.length > 0 && (
-                      <>
-                    {visiblePairs.length===0 ? (
-                      <EmptyState text="Bu filtrede gösterilecek çift yok." />
-                    ) : visiblePairs.map(pair => {
-                      const summary = summarizeSpans(pair.matched_spans);
-                      return (
-                        <div key={pair.id} className="flex flex-col gap-2 rounded border border-ink/10 bg-paper p-3 transition sm:flex-row sm:items-center sm:justify-between dark:border-text-primary-dark/10 dark:bg-surface-dark">
-                          <div className="min-w-0">
-                            <strong className="text-xs sm:text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
-                            <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
-                              <span>MinHash: {formatScore(pair.minhash_score)}</span>
-                              {pair.embedding_score!==null && <span>Embed: {formatScore(pair.embedding_score)}</span>}
-                              {pair.llm_category && <span className="rounded bg-brass/15 px-1 text-brass dark:bg-brass/20">{llmCategoryLabel(pair.llm_category)}</span>}
-                              <span>{summary.exact} birebir</span>
-                              {summary.semantic > 0 && <span>{summary.semantic} anlamsal</span>}
-                              {pair.reviewed && <span className="text-moss dark:text-brass">✓ İncelendi</span>}
-                            </p>
-                          </div>
-                          <div className="flex gap-1.5">
-                            <button className="rounded border border-ink/20 px-3 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={()=>void openPair(pair.id)}>İncele</button>
-                            <button className={`rounded px-3 py-1.5 text-xs font-medium transition ${pair.flagged ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'}`} onClick={()=>void updatePair(pair.id,{flagged:!pair.flagged})}>
-                              <Flag className="mr-1 inline h-3 w-3" />{pair.flagged?'Flagli':'Flag'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                      </>
+                    ))}
+
+                    {/* Run comparison (only when hibrit + full_ai both exist) */}
+                    {runComparison?.left_run && runComparison.right_run && (
+                      <RunComparisonSummary
+                        comparison={runComparison}
+                        onOpenPair={pid => void openPair(pid)}
+                      />
                     )}
                   </div>
                 )}
               </Panel>
             </section>
 
-            {/* RIGHT */}
+            {/* RIGHT — Compare */}
             <section className="space-y-5">
-              {/* Compare */}
               <Panel title="Karşılaştırma">
                 {!selectedPair ? (
                   <EmptyState text="Bir eşleşmeyi incele butonuyla aç." />
                 ) : (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <strong className="text-sm">{selectedPair.submission_a_name} ↔ {selectedPair.submission_b_name}</strong>
-                        <p className="mt-0.5 text-xs text-ink/50 dark:text-text-primary-dark/50">
-                          MinHash: {formatScore(selectedPair.minhash_score)}
-                          {selectedPair.embedding_score!==null && ` · Embed: ${formatScore(selectedPair.embedding_score)}`}
-                        </p>
-                        {selectedPair.llm_category && (
-                          <div className="mt-2 rounded border border-brass/30 bg-brass/5 px-3 py-2 text-xs dark:border-brass/20 dark:bg-brass/10">
-                            <strong>AI:</strong> {llmCategoryLabel(selectedPair.llm_category)}
-                            {selectedPair.llm_confidence!==null && <span className="ml-1">(%{Math.round(selectedPair.llm_confidence*100)})</span>}
-                            {selectedPair.llm_explanation && <p className="mt-1 text-ink/60 dark:text-text-primary-dark/50">{selectedPair.llm_explanation}</p>}
-                          </div>
-                        )}
-                        <HighlightLegend pair={selectedPair} />
-                      </div>
-                      <button className="rounded border border-ink/20 px-2.5 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={()=>void updatePair(selectedPair.id,{reviewed:true})}>İncelendi</button>
-                    </div>
-                    <div className="grid gap-3 lg:grid-cols-2">
-                      <TextBox title={selectedPair.submission_a_filename}>
-                        {renderHighlighted(selectedPair.submission_a_text, selectedPair.matched_spans, 'a')}
-                      </TextBox>
-                      <TextBox title={selectedPair.submission_b_filename}>
-                        {renderHighlighted(selectedPair.submission_b_text, selectedPair.matched_spans, 'b')}
-                      </TextBox>
-                    </div>
-                  </div>
+                  <CompareContent
+                    pair={selectedPair}
+                    onMarkReviewed={() => void updatePair(selectedPair.id, { reviewed: true })}
+                    onExpand={() => setExpandComparison(true)}
+                  />
                 )}
               </Panel>
             </section>
@@ -715,24 +642,400 @@ export default function Home() {
 
       {/* TOAST */}
       {(message || error) && (
-        <div className={`pointer-events-none fixed bottom-5 right-5 z-50 animate-slide-up rounded border px-4 py-3 text-sm shadow-lg backdrop-blur-sm ${
-          error ? 'border-ember bg-ember/10 text-ember dark:border-ember/60 dark:bg-ember/15' : 'border-moss/30 bg-moss/10 text-ink dark:border-moss/40 dark:bg-moss/10 dark:text-text-primary-dark'
-        }`}>
+        <div className={`pointer-events-none fixed bottom-5 right-5 z-50 max-w-xs animate-slide-up rounded border px-4 py-3 text-sm shadow-lg backdrop-blur-sm ${error ? 'border-ember bg-ember/10 text-ember dark:border-ember/60 dark:bg-ember/15' : 'border-moss/30 bg-moss/10 text-ink dark:border-moss/40 dark:bg-moss/10 dark:text-text-primary-dark'}`}>
           <div className="pointer-events-auto flex items-center gap-2">
             {error ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <CheckCircle2 className="h-4 w-4 shrink-0" />}
-            <span>{error||message}</span>
+            <span>{error || message}</span>
           </div>
         </div>
       )}
 
-      {/* SETTINGS MODAL */}
-      {settingsShow && (
-        <SettingsModal
-          onClose={() => setSettingsShow(false)}
-          dark={dark}
+      {/* COMPARISON MODAL */}
+      {expandComparison && selectedPair && (
+        <ComparisonModal
+          pair={selectedPair}
+          onClose={() => setExpandComparison(false)}
+          onMarkReviewed={() => void updatePair(selectedPair.id, { reviewed: true })}
         />
       )}
+
+      {/* SETTINGS MODAL */}
+      {settingsShow && <SettingsModal onClose={() => setSettingsShow(false)} dark={dark} />}
     </main>
+  );
+}
+
+/* ================================================================== */
+/*  RunAccordionItem                                                   */
+/* ================================================================== */
+
+function RunAccordionItem({
+  run, isExpanded, pairs, pairFilter, pairStats, visiblePairs,
+  onToggle, onFilterChange, onOpenPair, onUpdatePair,
+}: {
+  run: AnalysisRun;
+  isExpanded: boolean;
+  pairs: Pair[];
+  pairFilter: PairFilter;
+  pairStats: Record<PairFilter, number> | null;
+  visiblePairs: Pair[];
+  onToggle: () => void;
+  onFilterChange: (f: PairFilter) => void;
+  onOpenPair: (pid: string) => void;
+  onUpdatePair: (pid: string, patch: Partial<Pair>) => void;
+}) {
+  return (
+    <div className={`overflow-hidden rounded-lg border transition ${isExpanded ? 'border-ember/40 dark:border-ember/30' : 'border-ink/10 dark:border-text-primary-dark/10'}`}>
+      {/* Header */}
+      <button
+        className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition ${isExpanded ? 'bg-ember/8 dark:bg-ember/12' : 'bg-parchment/30 hover:bg-parchment/60 dark:bg-panel-dark/30 dark:hover:bg-panel-dark/50'}`}
+        onClick={onToggle}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isExpanded
+            ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ember dark:text-ember/80" />
+            : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink/40 dark:text-text-primary-dark/40" />}
+          <span className="font-medium text-xs">{analysisModeLabel(run.mode)}</span>
+          <StatusBadge status={run.status} />
+          {run.error_message && (
+            <span className="truncate text-[11px] text-ember">{run.error_message}</span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+          <span className="hidden sm:inline">{run.model ?? 'model yok'}</span>
+          <span className="tabular-nums">{run.pair_count} çift</span>
+          <span className="hidden sm:inline">{formatDateTime(run.created_at)}</span>
+        </div>
+      </button>
+
+      {/* Body */}
+      {isExpanded && (
+        <div className="border-t border-ember/20 p-3 dark:border-ember/15">
+          {pairs.length === 0 ? (
+            <div className="py-3 text-center text-xs text-ink/40 dark:text-text-primary-dark/40">
+              {run.status === 'running' ? 'Analiz devam ediyor…' : 'Bu run için kayıtlı çift yok.'}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {/* Filter tabs */}
+              {pairStats && (
+                <div className="space-y-2 rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PAIR_FILTERS.map(f => (
+                      <button key={f.key}
+                        className={`rounded px-2 py-1 text-[11px] font-medium transition ${pairFilter === f.key ? 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark' : 'bg-paper text-ink/60 hover:bg-ink/5 dark:bg-surface-dark dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark/10'}`}
+                        onClick={() => onFilterChange(f.key)}>
+                        {f.label} <span className="ml-1 tabular-nums opacity-70">{pairStats[f.key]}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-1 text-[11px] text-ink/45 dark:text-text-primary-dark/45">
+                    <p><strong>Yüksek olasılık:</strong> Kelime kopyası veya çok güçlü skor; nihai karar için inceleme gerekir.</p>
+                    <p><strong>Kopya adayı:</strong> Flagli, MinHash ≥ %30, embedding ≥ %70 veya AI kopya/paraphrase.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Pair list */}
+              {visiblePairs.length === 0 ? (
+                <div className="py-3 text-center text-xs text-ink/40 dark:text-text-primary-dark/40">Bu filtrede gösterilecek çift yok.</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {visiblePairs.map(pair => (
+                    <PairCard key={pair.id} pair={pair} onOpen={onOpenPair} onUpdate={onUpdatePair} />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  PairCard                                                           */
+/* ================================================================== */
+
+function PairCard({ pair, onOpen, onUpdate }: {
+  pair: Pair;
+  onOpen: (pid: string) => void;
+  onUpdate: (pid: string, patch: Partial<Pair>) => void;
+}) {
+  const summary = summarizeSpans(pair.matched_spans);
+  return (
+    <div className="flex flex-col gap-2 rounded border border-ink/10 bg-paper p-3 transition sm:flex-row sm:items-center sm:justify-between dark:border-text-primary-dark/10 dark:bg-surface-dark">
+      <div className="min-w-0">
+        <strong className="text-xs sm:text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
+        <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+          <span>MH: {formatScore(pair.minhash_score)}</span>
+          {pair.embedding_score !== null && <span>Emb: {formatScore(pair.embedding_score)}</span>}
+          {pair.tfidf_score !== null && pair.tfidf_score >= 0.4 && <span>TF-IDF: {formatScore(pair.tfidf_score)}</span>}
+          {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.2 && (
+            <span title={pair.max_section_label ?? ''}>
+              Bölüm: {formatScore(pair.max_section_ngram)}{pair.max_section_label ? ` (${sectionLabel(pair.max_section_label)})` : ''}
+            </span>
+          )}
+          {pair.llm_category && (
+            <span className="rounded bg-brass/15 px-1 text-brass dark:bg-brass/20">{llmCategoryLabel(pair.llm_category)}</span>
+          )}
+          <span>{summary.exact} birebir</span>
+          {summary.semantic > 0 && <span>{summary.semantic} anlamsal</span>}
+          {pair.reviewed && <span className="text-moss dark:text-brass">✓</span>}
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-1.5">
+        <button className="rounded border border-ink/20 px-3 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={() => onOpen(pair.id)}>
+          İncele
+        </button>
+        <button
+          className={`rounded px-3 py-1.5 text-xs font-medium transition ${pair.flagged ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'}`}
+          onClick={() => onUpdate(pair.id, { flagged: !pair.flagged })}>
+          <Flag className="mr-1 inline h-3 w-3" />{pair.flagged ? 'Flagli' : 'Flag'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  RunComparisonSummary                                               */
+/* ================================================================== */
+
+function RunComparisonSummary({ comparison, onOpenPair }: {
+  comparison: RunComparison;
+  onOpenPair: (pid: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const disagreements = comparison.rows.filter(r => r.verdict === 'left_only' || r.verdict === 'right_only');
+  const diffCount = (comparison.summary.left_only ?? 0) + (comparison.summary.right_only ?? 0);
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-brass/30 dark:border-brass/20">
+      <button
+        className="flex w-full items-center justify-between gap-3 bg-brass/8 px-3 py-2.5 text-left transition hover:bg-brass/12 dark:bg-brass/10 dark:hover:bg-brass/15"
+        onClick={() => setOpen(v => !v)}>
+        <div className="flex items-center gap-2">
+          {open ? <ChevronDown className="h-3.5 w-3.5 text-brass" /> : <ChevronRight className="h-3.5 w-3.5 text-brass" />}
+          <span className="text-xs font-medium text-brass">Run karşılaştırması (Hibrit vs Tam AI)</span>
+        </div>
+        {diffCount > 0 && (
+          <span className="rounded bg-brass/20 px-2 py-0.5 text-[11px] text-brass">Fark: {diffCount}</span>
+        )}
+      </button>
+      {open && (
+        <div className="border-t border-brass/20 p-3">
+          <p className="mb-2 text-[11px] text-ink/55 dark:text-text-primary-dark/55">
+            İkisi şüpheli: {comparison.summary.both_suspicious ?? 0} ·
+            Sadece hibrit: {comparison.summary.left_only ?? 0} ·
+            Sadece Tam AI: {comparison.summary.right_only ?? 0}
+          </p>
+          {disagreements.length > 0 && (
+            <div className="space-y-1">
+              {disagreements.slice(0, 8).map((row, i) => {
+                const target = row.verdict === 'left_only' ? row.left : row.right;
+                return (
+                  <div key={i} className="flex flex-wrap items-center justify-between gap-2 rounded bg-parchment/40 px-2 py-1.5 text-[11px] dark:bg-panel-dark/40">
+                    <span>{row.submission_a_name} ↔ {row.submission_b_name}</span>
+                    <button
+                      className="rounded border border-ink/15 px-2 py-1 hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10"
+                      disabled={!target?.pair_id}
+                      onClick={() => target?.pair_id && onOpenPair(target.pair_id)}>
+                      {comparisonVerdictLabel(row.verdict)}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  CompareContent (reusable in panel & modal)                        */
+/* ================================================================== */
+
+function CompareContent({ pair, onMarkReviewed, onExpand, compact = false }: {
+  pair: PairDetail;
+  onMarkReviewed: () => void;
+  onExpand?: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <strong className="text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink/50 dark:text-text-primary-dark/50">
+            <span>MinHash: {formatScore(pair.minhash_score)}</span>
+            {pair.embedding_score !== null && <span>Embedding: {formatScore(pair.embedding_score)}</span>}
+            {pair.tfidf_score !== null && pair.tfidf_score >= 0.3 && <span>TF-IDF: {formatScore(pair.tfidf_score)}</span>}
+            {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.15 && (
+              <span>Bölüm n-gram: {formatScore(pair.max_section_ngram)}{pair.max_section_label ? ` (${sectionLabel(pair.max_section_label)})` : ''}</span>
+            )}
+          </div>
+          {pair.llm_category && (
+            <div className="mt-2 rounded border border-brass/30 bg-brass/5 px-3 py-2 text-xs dark:border-brass/20 dark:bg-brass/10">
+              <strong>AI:</strong> {llmCategoryLabel(pair.llm_category)}
+              {pair.llm_confidence !== null && <span className="ml-1">(%{Math.round(pair.llm_confidence * 100)})</span>}
+              {pair.llm_explanation && <p className="mt-1 text-ink/60 dark:text-text-primary-dark/50">{pair.llm_explanation}</p>}
+            </div>
+          )}
+          <HighlightLegend pair={pair} />
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button className="rounded border border-ink/20 px-2.5 py-1.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10" onClick={onMarkReviewed}>
+            İncelendi
+          </button>
+          {onExpand && (
+            <button
+              className="rounded border border-ink/20 p-1.5 transition hover:bg-ink/5 dark:border-text-primary-dark/20 dark:hover:bg-text-primary-dark/10"
+              onClick={onExpand}
+              title="Büyüt">
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className={`grid gap-3 ${compact ? '' : 'lg:grid-cols-2'}`}>
+        <TextBox title={pair.submission_a_filename} tall={compact}>
+          {renderHighlighted(pair.submission_a_text, pair.matched_spans, 'a')}
+        </TextBox>
+        <TextBox title={pair.submission_b_filename} tall={compact}>
+          {renderHighlighted(pair.submission_b_text, pair.matched_spans, 'b')}
+        </TextBox>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  ComparisonModal                                                    */
+/* ================================================================== */
+
+function ComparisonModal({ pair, onClose, onMarkReviewed }: {
+  pair: PairDetail;
+  onClose: () => void;
+  onMarkReviewed: () => void;
+}) {
+  const overlay = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      ref={overlay}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-black/50 backdrop-blur-sm"
+      onClick={e => { if (e.target === overlay.current) onClose(); }}>
+      <div className="flex min-h-0 flex-1 flex-col bg-paper dark:bg-surface-dark sm:m-4 sm:rounded-xl sm:shadow-2xl">
+        {/* Modal header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 px-4 py-3 dark:border-text-primary-dark/10">
+          <h2 className="text-sm font-bold">
+            {pair.submission_a_name} ↔ {pair.submission_b_name}
+          </h2>
+          <button
+            className="rounded p-1.5 text-ink/40 transition hover:bg-ink/5 hover:text-ink dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
+            onClick={onClose}>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Modal body — scrollable */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          {/* Scores row */}
+          <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
+            <ScorePill label="MinHash" value={pair.minhash_score} />
+            <ScorePill label="Embedding" value={pair.embedding_score} />
+            {pair.tfidf_score !== null && pair.tfidf_score >= 0.3 && <ScorePill label="TF-IDF" value={pair.tfidf_score} />}
+            {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.15 && (
+              <ScorePill label={`Bölüm (${sectionLabel(pair.max_section_label ?? '')})`} value={pair.max_section_ngram} />
+            )}
+          </div>
+
+          {pair.llm_category && (
+            <div className="mb-4 rounded border border-brass/30 bg-brass/5 px-4 py-3 text-sm dark:border-brass/20 dark:bg-brass/10">
+              <strong>AI Yorumu:</strong> {llmCategoryLabel(pair.llm_category)}
+              {pair.llm_confidence !== null && <span className="ml-1 text-ink/60">(%{Math.round(pair.llm_confidence * 100)} güven)</span>}
+              {pair.llm_explanation && <p className="mt-1.5 text-ink/70 dark:text-text-primary-dark/60">{pair.llm_explanation}</p>}
+            </div>
+          )}
+
+          <HighlightLegend pair={pair} />
+
+          {/* Side-by-side texts */}
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <TextBox title={pair.submission_a_filename} tall>
+              {renderHighlighted(pair.submission_a_text, pair.matched_spans, 'a')}
+            </TextBox>
+            <TextBox title={pair.submission_b_filename} tall>
+              {renderHighlighted(pair.submission_b_text, pair.matched_spans, 'b')}
+            </TextBox>
+          </div>
+
+          {/* Section breakdown */}
+          {pair.section_breakdown && pair.section_breakdown.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.15em] text-moss dark:text-brass">Bölüm Analizi</p>
+              <div className="overflow-x-auto rounded border border-ink/10 dark:border-text-primary-dark/10">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-ink/10 bg-parchment/50 dark:border-text-primary-dark/10 dark:bg-panel-dark/50">
+                      <th className="px-3 py-2 text-left font-medium text-ink/60 dark:text-text-primary-dark/60">Bölüm</th>
+                      <th className="px-3 py-2 text-right font-medium text-ink/60 dark:text-text-primary-dark/60">Semantik</th>
+                      <th className="px-3 py-2 text-right font-medium text-ink/60 dark:text-text-primary-dark/60">N-gram</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pair.section_breakdown.map((s, i) => (
+                      <tr key={i} className="border-b border-ink/5 last:border-0 dark:border-text-primary-dark/5">
+                        <td className="px-3 py-2">{sectionLabel(s.section)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatScore(s.semantic)}</td>
+                        <td className={`px-3 py-2 text-right tabular-nums ${s.ngram >= 0.3 ? 'font-bold text-ember' : ''}`}>{formatScore(s.ngram)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Modal footer */}
+        <div className="shrink-0 border-t border-ink/10 px-4 py-3 dark:border-text-primary-dark/10">
+          <div className="flex gap-2">
+            <button className="flex-1 rounded bg-ink py-2.5 text-xs font-medium text-paper transition hover:opacity-80 dark:bg-text-primary-dark dark:text-surface-dark" onClick={() => { onMarkReviewed(); onClose(); }}>
+              İncelendi olarak işaretle ve kapat
+            </button>
+            <button className="rounded border border-ink/15 px-5 py-2.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/5" onClick={onClose}>
+              Kapat
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
+/*  ScorePill                                                          */
+/* ================================================================== */
+
+function ScorePill({ label, value }: { label: string; value: number | null }) {
+  const pct = value === null ? null : Math.round(value * 100);
+  const color = pct === null ? '' : pct >= 70 ? 'text-ember' : pct >= 50 ? 'text-brass' : 'text-ink/60 dark:text-text-primary-dark/60';
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-xs text-ink/50 dark:text-text-primary-dark/50">{label}:</span>
+      <span className={`text-sm font-bold tabular-nums ${color}`}>{pct === null ? '—' : `%${pct}`}</span>
+    </div>
   );
 }
 
@@ -740,36 +1043,36 @@ export default function Home() {
 /*  SettingsModal                                                      */
 /* ================================================================== */
 
-function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) {
-  const [settings, setSettings]     = useState<AppSettings | null>(null);
-  const [draft, setDraft]           = useState<AppSettings | null>(null);
-  const [busy, setBusy]             = useState(false);
-  const [msg, setMsg]               = useState('');
+function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }) {
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [draft, setDraft]       = useState<AppSettings | null>(null);
+  const [busy, setBusy]         = useState(false);
+  const [msg, setMsg]           = useState('');
   const overlay = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     (async () => {
-      try { const d=await apiGet<AppSettings>('/api/settings'); setSettings(d); setDraft(structuredClone(d)); }
+      try { const d = await apiGet<AppSettings>('/api/settings'); setSettings(d); setDraft(structuredClone(d)); }
       catch { setMsg('Ayarlar yüklenemedi.'); }
     })();
   }, []);
 
   useEffect(() => {
-    function onKey(e: KeyboardEvent) { if (e.key==='Escape') onClose(); }
-    document.addEventListener('keydown',onKey);
-    return ()=>document.removeEventListener('keydown',onKey);
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   function update(section: string, key: string, value: unknown) {
-    setDraft(prev => prev ? {...prev,[section]:{...(prev as Record<string,unknown>)[section] as Record<string,unknown>,[key]:value}} : prev);
+    setDraft(prev => prev ? { ...prev, [section]: { ...(prev as Record<string, unknown>)[section] as Record<string, unknown>, [key]: value } } : prev);
   }
   async function save() {
     if (!draft) return; setBusy(true);
     try {
-      const u=await apiJson<AppSettings>('/api/settings','PUT',draft);
+      const u = await apiJson<AppSettings>('/api/settings', 'PUT', draft);
       setSettings(u); setDraft(structuredClone(u)); setMsg('Kaydedildi.');
-      setTimeout(onClose,600);
-    } catch(e) { setMsg(e instanceof Error?e.message:'Kaydedilemedi.'); }
+      setTimeout(onClose, 600);
+    } catch (e) { setMsg(e instanceof Error ? e.message : 'Kaydedilemedi.'); }
     finally { setBusy(false); }
   }
 
@@ -777,10 +1080,11 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
   const labelCls = 'mb-1 block text-[10px] font-medium uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40';
   const sectionCls = 'text-[11px] font-bold uppercase tracking-[0.13em] text-moss dark:text-brass';
 
+  void dark;
+
   return (
-    <div ref={overlay} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 pb-10 pt-[12vh] backdrop-blur-sm" onClick={e=>{if(e.target===overlay.current)onClose()}}>
+    <div ref={overlay} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 pb-10 pt-[12vh] backdrop-blur-sm" onClick={e => { if (e.target === overlay.current) onClose(); }}>
       <div className="w-full max-w-lg animate-scale-in rounded-lg border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark">
-        {/* header */}
         <div className="flex items-center justify-between border-b border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
           <h2 className="flex items-center gap-2.5 text-sm font-bold">
             <Settings className="h-4 w-4 text-moss dark:text-brass" /> Ayarlar
@@ -788,93 +1092,79 @@ function SettingsModal({ onClose, dark }: { onClose: ()=>void; dark: boolean }) 
           <button className="rounded p-1 text-ink/40 transition hover:text-ink dark:text-text-primary-dark/40 dark:hover:text-text-primary-dark" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
 
-        {/* body */}
         <div className="max-h-[60vh] space-y-6 overflow-y-auto px-5 py-4">
-          {msg && (
-            <div className="rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>
-          )}
+          {msg && <div className="rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>}
 
-          {/* LLM */}
           <fieldset>
             <legend className={sectionCls}>LLM Sağlayıcı (OpenRouter)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
-                <span className={labelCls}>Model {draft?.llm.model_source==='env' && <span className="normal-case text-ink/35 dark:text-text-primary-dark/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.llm.model_source==='env'} value={draft?.llm.model??''} onChange={e=>update('llm','model',e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
-                {draft?.llm.model_source==='env' && (
-                  <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>
-                )}
+                <span className={labelCls}>Model {draft?.llm.model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.llm.model_source === 'env'} value={draft?.llm.model ?? ''} onChange={e => update('llm', 'model', e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+                {draft?.llm.model_source === 'env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>}
               </label>
               <label className="block">
-                <span className={labelCls}>API Base {draft?.llm.api_base_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.llm.api_base_source==='env'} value={draft?.llm.api_base??''} onChange={e=>update('llm','api_base',e.target.value||null)} placeholder="https://openrouter.ai/api/v1" />
-                {draft?.llm.api_base_source==='env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_API_BASE</p>}
+                <span className={labelCls}>API Base {draft?.llm.api_base_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1" />
               </label>
               <label className="block">
                 <span className={labelCls}>API Key</span>
-                <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source==='env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
-                  {settings?.llm.api_key_source==='env'
-                    ? '.env / ortam degiskeninden okunuyor.'
-                    : 'Eksik: .env dosyasina KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
+                <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source === 'env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
+                  {settings?.llm.api_key_source === 'env' ? '.env / ortam değişkeninden okunuyor.' : 'Eksik: .env dosyasına KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
                 </div>
               </label>
               <div className="flex gap-2">
                 <label className="flex-1">
-                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                  <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source==='env'} value={draft?.llm.max_tokens??1000} onChange={e=>update('llm','max_tokens',Number(e.target.value))} />
+                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source === 'env'} value={draft?.llm.max_tokens ?? 1000} onChange={e => update('llm', 'max_tokens', Number(e.target.value))} />
                 </label>
                 <label className="w-24">
-                  <span className={labelCls}>Temp {draft?.llm.temperature_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                  <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source==='env'} value={draft?.llm.temperature??0} onChange={e=>update('llm','temperature',Number(e.target.value))} />
+                  <span className={labelCls}>Temp {draft?.llm.temperature_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source === 'env'} value={draft?.llm.temperature ?? 0} onChange={e => update('llm', 'temperature', Number(e.target.value))} />
                 </label>
               </div>
               <label className="block">
-                <span className={labelCls}>Tam AI karakter limiti {draft?.llm.full_ai_max_chars_per_submission_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} type="number" min="1000" step="1000" readOnly={draft?.llm.full_ai_max_chars_per_submission_source==='env'} value={draft?.llm.full_ai_max_chars_per_submission??12000} onChange={e=>update('llm','full_ai_max_chars_per_submission',Number(e.target.value))} />
-                <p className="mt-0.5 text-[10px] text-ink/45 dark:text-text-primary-dark/45">Tam AI modunda her dosya çiftinde model başına gönderilecek metin sınırı. Artırmak maliyeti ve rate-limit riskini yükseltir.</p>
+                <span className={labelCls}>Tam AI karakter limiti {draft?.llm.full_ai_max_chars_per_submission_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} type="number" min="1000" step="1000" readOnly={draft?.llm.full_ai_max_chars_per_submission_source === 'env'} value={draft?.llm.full_ai_max_chars_per_submission ?? 12000} onChange={e => update('llm', 'full_ai_max_chars_per_submission', Number(e.target.value))} />
               </label>
             </div>
           </fieldset>
 
-          {/* Embedding */}
           <fieldset>
             <legend className={sectionCls}>Embedding (Yerel)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
-                <span className={labelCls}>Yerel Model {draft?.embedding.local_model_source==='env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.embedding.local_model_source==='env'} value={draft?.embedding.local_model??''} onChange={e=>update('embedding','local_model',e.target.value)} placeholder="intfloat/multilingual-e5-large" />
-                {draft?.embedding.local_model_source==='env' && (
-                  <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL ile; arayüzden değişmez.</p>
-                )}
+                <span className={labelCls}>Yerel Model {draft?.embedding.local_model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.embedding.local_model_source === 'env'} value={draft?.embedding.local_model ?? ''} onChange={e => update('embedding', 'local_model', e.target.value)} placeholder="intfloat/multilingual-e5-large" />
               </label>
               <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">
-                Embedding her zaman yerel olarak <code>sentence-transformers</code> ile uretilir. Model ilk calistirmada ~2 GB indirilir, sonra cihazda cache&apos;lenir.
+                Embedding her zaman yerel olarak <code>sentence-transformers</code> ile üretilir. İlk çalıştırmada ~2 GB indirilir.
               </p>
             </div>
           </fieldset>
 
-          {/* Thresholds */}
           <fieldset>
             <legend className={sectionCls}>Eşik Değerleri</legend>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {([
-                ['minhash_jaccard','MinHash Jaccard',0,1,0.05],
-                ['embedding_cosine','Embedding Cosine',0,1,0.05],
-                ['llm_trigger_minhash','LLM Tetik (MH)',0,1,0.05],
-                ['llm_trigger_embedding','LLM Tetik (Emb)',0,1,0.05],
-              ] as const).map(([k,lb,min,max,step])=>(
+                ['minhash_jaccard', 'MinHash Jaccard', 0, 1, 0.05],
+                ['embedding_cosine', 'Embedding Cosine', 0, 1, 0.05],
+                ['llm_trigger_minhash', 'LLM Tetik (MH)', 0, 1, 0.05],
+                ['llm_trigger_embedding', 'LLM Tetik (Emb)', 0, 1, 0.05],
+                ['section_ngram', 'Bölüm N-gram', 0, 1, 0.05],
+                ['tfidf_cosine', 'TF-IDF Cosine', 0, 1, 0.05],
+              ] as const).map(([k, lb, min, max, step]) => (
                 <label key={k} className="block">
                   <span className={labelCls}>{lb}</span>
-                  <input className={inputCls} type="number" step={step} min={min} max={max} value={draft?.thresholds?.[k]??0} onChange={e=>update('thresholds',k,Number(e.target.value))} />
+                  <input className={inputCls} type="number" step={step} min={min} max={max} value={(draft?.thresholds as Record<string, number>)?.[k] ?? 0} onChange={e => update('thresholds', k, Number(e.target.value))} />
                 </label>
               ))}
             </div>
           </fieldset>
         </div>
 
-        {/* footer */}
         <div className="flex gap-2 border-t border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
-          <button className="flex-1 rounded bg-ink py-2.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy} onClick={()=>void save()}>Kaydet</button>
+          <button className="flex-1 rounded bg-ink py-2.5 text-xs font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-text-primary-dark dark:text-surface-dark" disabled={busy} onClick={() => void save()}>Kaydet</button>
           <button className="rounded border border-ink/15 px-5 py-2.5 text-xs transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/5" onClick={onClose}>Kapat</button>
         </div>
       </div>
@@ -912,88 +1202,9 @@ function EmptyState({ text }: { text: string }) {
   );
 }
 
-function RunHistory({
-  runs,
-  selectedRunId,
-  comparison,
-  onSelectRun,
-  onOpenPair,
-}: {
-  runs: AnalysisRun[];
-  selectedRunId: string;
-  comparison: RunComparison | null;
-  onSelectRun: (runId: string) => void;
-  onOpenPair: (pairId: string) => void;
-}) {
-  const disagreements = (comparison?.rows ?? []).filter(row => row.verdict === 'left_only' || row.verdict === 'right_only');
+function TextBox({ title, children, tall = false }: { title: string; children: React.ReactNode; tall?: boolean }) {
   return (
-    <div className="space-y-2 rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-moss dark:text-brass">Analiz runları</p>
-        {comparison?.left_run && comparison.right_run && (
-          <span className="rounded bg-brass/15 px-2 py-1 text-[11px] text-brass dark:bg-brass/20">
-            Fark: {(comparison.summary.left_only ?? 0) + (comparison.summary.right_only ?? 0)}
-          </span>
-        )}
-      </div>
-      <div className="grid gap-2 md:grid-cols-2">
-        {runs.map(run => (
-          <button
-            key={run.id}
-            className={`rounded border px-3 py-2 text-left transition ${
-              selectedRunId === run.id
-                ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15'
-                : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'
-            }`}
-            onClick={() => onSelectRun(run.id)}
-          >
-            <span className="flex items-center justify-between gap-2">
-              <strong className="text-xs">{analysisModeLabel(run.mode)}</strong>
-              <StatusBadge status={run.status} />
-            </span>
-            <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">
-              {run.pair_count} çift · {run.model ?? 'model yok'} · {formatDateTime(run.created_at)}
-            </span>
-            {run.error_message && <span className="mt-1 block text-[11px] text-ember">{run.error_message}</span>}
-          </button>
-        ))}
-      </div>
-      {comparison?.left_run && comparison.right_run && (
-        <div className="rounded border border-ink/10 bg-paper/70 p-2 dark:border-text-primary-dark/10 dark:bg-surface-dark/70">
-          <p className="text-[11px] text-ink/55 dark:text-text-primary-dark/55">
-            Karşılaştırma: Hibrit ve Tam AI aynı çiftlerde ne kadar ayrışıyor.
-            İkisi de şüpheli: {comparison.summary.both_suspicious ?? 0} ·
-            Sadece hibrit: {comparison.summary.left_only ?? 0} ·
-            Sadece Tam AI: {comparison.summary.right_only ?? 0}
-          </p>
-          {disagreements.length > 0 && (
-            <div className="mt-2 space-y-1">
-              {disagreements.slice(0, 6).map((row, index) => {
-                const target = row.verdict === 'left_only' ? row.left : row.right;
-                return (
-                  <div key={`${row.submission_a_name}-${row.submission_b_name}-${index}`} className="flex flex-wrap items-center justify-between gap-2 rounded bg-parchment/40 px-2 py-1.5 text-[11px] dark:bg-panel-dark/40">
-                    <span>{row.submission_a_name} ↔ {row.submission_b_name}</span>
-                    <button
-                      className="rounded border border-ink/15 px-2 py-1 hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10"
-                      disabled={!target?.pair_id}
-                      onClick={() => target?.pair_id && onOpenPair(target.pair_id)}
-                    >
-                      {comparisonVerdictLabel(row.verdict)}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TextBox({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <article className="max-h-[26rem] overflow-auto rounded border border-ink/10 bg-parchment/30 p-3 transition dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
+    <article className={`overflow-auto rounded border border-ink/10 bg-parchment/30 p-3 transition dark:border-text-primary-dark/10 dark:bg-panel-dark/30 ${tall ? 'max-h-[60vh]' : 'max-h-[26rem]'}`}>
       <h3 className="mb-2 text-xs font-bold uppercase tracking-[0.08em] text-ink/50 dark:text-text-primary-dark/50">{title}</h3>
       <div className="whitespace-pre-wrap text-xs leading-6">{children}</div>
     </article>
@@ -1001,7 +1212,7 @@ function TextBox({ title, children }: { title: string; children: React.ReactNode
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string,string> = {
+  const map: Record<string, string> = {
     draft:     'bg-ink/10 text-ink dark:bg-text-primary-dark/15 dark:text-text-primary-dark/70',
     queued:    'bg-ink/10 text-ink dark:bg-text-primary-dark/15 dark:text-text-primary-dark/70',
     running:   'bg-ember/15 text-ember dark:bg-ember/20',
@@ -1009,25 +1220,37 @@ function StatusBadge({ status }: { status: string }) {
     completed: 'bg-moss/15 text-moss dark:bg-moss/20',
     failed:    'bg-ember/15 text-ember dark:bg-ember/20',
   };
-  const labels: Record<string,string> = {
-    draft:'taslak', queued:'sırada', running:'çalışıyor', analyzing:'analiz', completed:'tamam', failed:'hata',
+  const labels: Record<string, string> = {
+    draft: 'taslak', queued: 'sırada', running: 'çalışıyor', analyzing: 'analiz', completed: 'tamam', failed: 'hata',
   };
-  return <span className={`inline-block shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.06em] ${map[status]??map.draft}`}>{labels[status]??status}</span>;
+  return <span className={`inline-block shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.06em] ${map[status] ?? map.draft}`}>{labels[status] ?? status}</span>;
 }
 
-function IconBtn({ onClick, title, children, disabled }: { onClick:()=>void; title?:string; children:React.ReactNode; disabled?:boolean }) {
+function IconBtn({ onClick, title, children, disabled }: { onClick: () => void; title?: string; children: React.ReactNode; disabled?: boolean }) {
   return (
     <button className="rounded border border-ink/15 p-1.5 transition hover:bg-ink hover:text-paper disabled:opacity-30 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
   );
 }
 
-function IconBtnSm({ onClick, title, children, disabled }: { onClick:()=>void; title?:string; children:React.ReactNode; disabled?:boolean }) {
+function IconBtnSm({ onClick, title, children, disabled }: { onClick: () => void; title?: string; children: React.ReactNode; disabled?: boolean }) {
   return (
     <button className="flex h-5 w-5 items-center justify-center rounded border border-ink/20 text-ink/60 transition hover:bg-ink hover:text-paper disabled:opacity-25 dark:border-text-primary-dark/20 dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
   );
 }
 
-function formatScore(s: number|null) { return s===null?'-':`%${Math.round(s*100)}`; }
+/* ================================================================== */
+/*  Helpers                                                            */
+/* ================================================================== */
+
+function formatScore(s: number | null) { return s === null ? '—' : `%${Math.round(s * 100)}`; }
+
+function sectionLabel(key: string) {
+  const m: Record<string, string> = {
+    problem: 'Giriş/Problem', literature: 'Literatür', results: 'Sonuçlar',
+    limitations: 'Sınırlılıklar', future_work: 'Gelecek Çalışma',
+  };
+  return m[key] ?? key;
+}
 
 function analysisButtonText(status: string, mode: AnalysisMode) {
   if (status === 'analyzing') return 'Analiz sürüyor';
@@ -1041,28 +1264,24 @@ function analysisModeLabel(mode: string) {
 }
 
 function comparisonVerdictLabel(verdict: string) {
-  const labels: Record<string,string> = {
-    both_suspicious: 'İkisi de şüpheli',
-    left_only: 'Sadece hibrit şüpheli',
-    right_only: 'Sadece Tam AI şüpheli',
-    both_clean: 'İkisi de temiz',
+  const labels: Record<string, string> = {
+    both_suspicious: 'İkisi de şüpheli', left_only: 'Sadece hibrit',
+    right_only: 'Sadece Tam AI', both_clean: 'İkisi de temiz',
   };
   return labels[verdict] ?? verdict;
 }
 
 function formatDateTime(value: string | null) {
   if (!value) return 'tarih yok';
-  return new Intl.DateTimeFormat('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
+  return new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 }
 
 function llmCategoryLabel(c: string) {
-  const m: Record<string,string>={kelime_kopya:'Kelime kopyası',paraphrase:'Paraphrase',ortak_kaynak:'Ortak kaynak',rastlanti:'Rastlantı'};
-  return m[c]??c;
+  const m: Record<string, string> = {
+    kelime_kopya: 'Kelime kopyası', paraphrase: 'Paraphrase',
+    ortak_kaynak: 'Ortak kaynak', rastlanti: 'Rastlantı',
+  };
+  return m[c] ?? c;
 }
 
 const PAIR_FILTERS: { key: PairFilter; label: string }[] = [
@@ -1078,23 +1297,14 @@ const PAIR_FILTERS: { key: PairFilter; label: string }[] = [
 
 function filterPair(pair: Pair, filter: PairFilter) {
   switch (filter) {
-    case 'definite_copy':
-      return isDefiniteCopy(pair);
-    case 'copy_candidate':
-      return isCopyCandidate(pair);
-    case 'ai_copy':
-      return pair.llm_category === 'kelime_kopya' || pair.llm_category === 'paraphrase';
-    case 'strong_exact':
-      return (pair.minhash_score ?? 0) >= 0.3;
-    case 'strong_semantic':
-      return (pair.embedding_score ?? 0) >= 0.7;
-    case 'flagged':
-      return pair.flagged;
-    case 'unreviewed':
-      return !pair.reviewed;
-    case 'all':
-    default:
-      return true;
+    case 'definite_copy': return isDefiniteCopy(pair);
+    case 'copy_candidate': return isCopyCandidate(pair);
+    case 'ai_copy': return pair.llm_category === 'kelime_kopya' || pair.llm_category === 'paraphrase';
+    case 'strong_exact': return (pair.minhash_score ?? 0) >= 0.3;
+    case 'strong_semantic': return (pair.embedding_score ?? 0) >= 0.7;
+    case 'flagged': return pair.flagged;
+    case 'unreviewed': return !pair.reviewed;
+    default: return true;
   }
 }
 
@@ -1106,6 +1316,8 @@ function isCopyCandidate(pair: Pair) {
     || pair.llm_category === 'paraphrase'
     || (pair.minhash_score ?? 0) >= 0.3
     || (pair.embedding_score ?? 0) >= 0.7
+    || (pair.tfidf_score ?? 0) >= 0.75
+    || (pair.max_section_ngram ?? 0) >= 0.5
   );
 }
 
@@ -1115,6 +1327,7 @@ function isDefiniteCopy(pair: Pair) {
     pair.llm_category === 'kelime_kopya'
     || (pair.minhash_score ?? 0) >= 0.5
     || ((pair.minhash_score ?? 0) >= 0.35 && summary.exact >= 3)
+    || (pair.max_section_ngram ?? 0) >= 0.7
   );
 }
 
@@ -1123,62 +1336,51 @@ function getPairStats(pairs: Pair[]) {
     all: pairs.length,
     definite_copy: pairs.filter(isDefiniteCopy).length,
     copy_candidate: pairs.filter(isCopyCandidate).length,
-    ai_copy: pairs.filter(pair => pair.llm_category === 'kelime_kopya' || pair.llm_category === 'paraphrase').length,
-    strong_exact: pairs.filter(pair => (pair.minhash_score ?? 0) >= 0.3).length,
-    strong_semantic: pairs.filter(pair => (pair.embedding_score ?? 0) >= 0.7).length,
-    flagged: pairs.filter(pair => pair.flagged).length,
-    unreviewed: pairs.filter(pair => !pair.reviewed).length,
+    ai_copy: pairs.filter(p => p.llm_category === 'kelime_kopya' || p.llm_category === 'paraphrase').length,
+    strong_exact: pairs.filter(p => (p.minhash_score ?? 0) >= 0.3).length,
+    strong_semantic: pairs.filter(p => (p.embedding_score ?? 0) >= 0.7).length,
+    flagged: pairs.filter(p => p.flagged).length,
+    unreviewed: pairs.filter(p => !p.reviewed).length,
   } satisfies Record<PairFilter, number>;
-}
-
-function pairFilterCount(stats: Record<PairFilter, number>, filter: PairFilter) {
-  return stats[filter] ?? 0;
 }
 
 function HighlightLegend({ pair }: { pair: PairDetail }) {
   const rawSummary = summarizeSpans(pair.matched_spans);
-  const leftSummary = summarizeHighlightRanges(
-    buildHighlightRanges(pair.submission_a_text, pair.matched_spans, 'a'),
-  );
-  const rightSummary = summarizeHighlightRanges(
-    buildHighlightRanges(pair.submission_b_text, pair.matched_spans, 'b'),
-  );
+  const leftSummary = summarizeHighlightRanges(buildHighlightRanges(pair.submission_a_text, pair.matched_spans, 'a'));
+  const rightSummary = summarizeHighlightRanges(buildHighlightRanges(pair.submission_b_text, pair.matched_spans, 'b'));
   return (
     <div className="mt-2 space-y-1.5 text-[11px] text-ink/55 dark:text-text-primary-dark/55">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-ember/55 ring-1 ring-ember/40" />
-          Birebir
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-ember/55 ring-1 ring-ember/40" />Birebir
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-moss/35 ring-1 ring-moss/40 dark:bg-moss/50" />
-          Anlamsal
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-moss/35 ring-1 ring-moss/40 dark:bg-moss/50" />Anlamsal
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-brass/45 ring-1 ring-brass/40" />
-          Örtüşen
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-brass/45 ring-1 ring-brass/40" />Örtüşen
         </span>
         {rawSummary.maxSemanticScore !== null && <span>En yüksek anlamsal: {formatScore(rawSummary.maxSemanticScore)}</span>}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink/45 dark:text-text-primary-dark/45">
         <span>Kanıt: {rawSummary.exact} birebir, {rawSummary.semantic} anlamsal</span>
-        <span>Gösterim A: {leftSummary.total} blok</span>
-        <span>Gösterim B: {rightSummary.total} blok</span>
+        <span>A: {leftSummary.total} blok</span>
+        <span>B: {rightSummary.total} blok</span>
       </div>
     </div>
   );
 }
 
-function renderHighlighted(text: string, spans: Span[], side: 'a'|'b') {
+function renderHighlighted(text: string, spans: Span[], side: 'a' | 'b') {
   const ranges = buildHighlightRanges(text, spans, side);
   if (ranges.length === 0) return text;
-
-  const parts:React.ReactNode[]=[];let cur=0;
-  ranges.forEach((range, index) => {
-    if (range.start > cur) parts.push(<span key={`p-${index}`}>{text.slice(cur,range.start)}</span>);
+  const parts: React.ReactNode[] = [];
+  let cur = 0;
+  ranges.forEach((range, i) => {
+    if (range.start > cur) parts.push(<span key={`p-${i}`}>{text.slice(cur, range.start)}</span>);
     parts.push(
-      <mark key={`m-${index}`} className={highlightClass(range.kind)} title={highlightTitle(range.kind, range.score ?? null)}>
-        {text.slice(range.start,range.end)}
+      <mark key={`m-${i}`} className={highlightClass(range.kind)} title={highlightTitle(range.kind, range.score ?? null)}>
+        {text.slice(range.start, range.end)}
       </mark>
     );
     cur = range.end;
@@ -1187,61 +1389,44 @@ function renderHighlighted(text: string, spans: Span[], side: 'a'|'b') {
   return parts;
 }
 
-function buildHighlightRanges(text: string, spans: Span[], side: 'a'|'b'): HighlightRange[] {
+function buildHighlightRanges(text: string, spans: Span[], side: 'a' | 'b'): HighlightRange[] {
   const ranges = spans.flatMap(span => {
     const start = Math.max(0, Math.min(text.length, side === 'a' ? span.a_start : span.b_start));
-    const end = Math.max(0, Math.min(text.length, side === 'a' ? span.a_end : span.b_end));
-    return end > start ? [{start, end, kind: normalizeSpanKind(span.kind), score: span.score}] : [];
-  }).sort((a,b)=>a.start-b.start || b.end-a.end);
+    const end   = Math.max(0, Math.min(text.length, side === 'a' ? span.a_end   : span.b_end));
+    return end > start ? [{ start, end, kind: normalizeSpanKind(span.kind), score: span.score }] : [];
+  }).sort((a, b) => a.start - b.start || b.end - a.end);
 
   const merged: HighlightRange[] = [];
   for (const range of ranges) {
-    const last = merged[merged.length-1];
+    const last = merged[merged.length - 1];
     const shouldMerge = last && (range.start <= last.end || (range.start <= last.end + 1 && range.kind === last.kind));
-    if (!last || !shouldMerge) {
-      merged.push({...range});
-      continue;
-    }
-
+    if (!last || !shouldMerge) { merged.push({ ...range }); continue; }
     last.end = Math.max(last.end, range.end);
     last.kind = combineSpanKind(last.kind, range.kind);
     if (typeof range.score === 'number') last.score = Math.max(last.score ?? 0, range.score);
   }
-
   return merged;
 }
 
 function summarizeHighlightRanges(ranges: HighlightRange[]) {
-  let exact = 0;
-  let semantic = 0;
-  let mixed = 0;
-  for (const range of ranges) {
-    if (range.kind === 'mixed') mixed += 1;
-    else if (range.kind === 'semantic') semantic += 1;
-    else exact += 1;
-  }
+  let exact = 0, semantic = 0, mixed = 0;
+  for (const r of ranges) { if (r.kind === 'mixed') mixed++; else if (r.kind === 'semantic') semantic++; else exact++; }
   return { exact, semantic, mixed, total: ranges.length };
 }
 
 function combineSpanKind(left: SpanKind, right: SpanKind): SpanKind {
-  if (left === right) return left;
-  return 'mixed';
+  return left === right ? left : 'mixed';
 }
 
 function summarizeSpans(spans: Span[]) {
-  let exact = 0;
-  let semantic = 0;
+  let exact = 0, semantic = 0;
   let maxSemanticScore: number | null = null;
-
   for (const span of spans) {
     if (normalizeSpanKind(span.kind) === 'semantic') {
-      semantic += 1;
+      semantic++;
       if (typeof span.score === 'number') maxSemanticScore = Math.max(maxSemanticScore ?? 0, span.score);
-    } else {
-      exact += 1;
-    }
+    } else exact++;
   }
-
   return { exact, semantic, maxSemanticScore };
 }
 
@@ -1250,17 +1435,17 @@ function normalizeSpanKind(kind: string): Exclude<SpanKind, 'mixed'> {
 }
 
 function highlightClass(kind: SpanKind) {
-  const classes: Record<SpanKind,string> = {
-    exact: 'rounded-sm bg-ember/45 px-0.5 text-ink ring-1 ring-ember/30 dark:bg-ember/35 dark:text-text-primary-dark',
-    semantic: 'rounded-sm bg-moss/30 px-0.5 text-ink ring-1 ring-moss/25 dark:bg-moss/45 dark:text-text-primary-dark',
-    mixed: 'rounded-sm bg-brass/45 px-0.5 text-ink ring-1 ring-brass/40 dark:bg-brass/35 dark:text-text-primary-dark',
+  const classes: Record<SpanKind, string> = {
+    exact:   'rounded-sm bg-ember/45 px-0.5 text-ink ring-1 ring-ember/30 dark:bg-ember/35 dark:text-text-primary-dark',
+    semantic:'rounded-sm bg-moss/30 px-0.5 text-ink ring-1 ring-moss/25 dark:bg-moss/45 dark:text-text-primary-dark',
+    mixed:   'rounded-sm bg-brass/45 px-0.5 text-ink ring-1 ring-brass/40 dark:bg-brass/35 dark:text-text-primary-dark',
   };
   return classes[kind];
 }
 
 function highlightTitle(kind: SpanKind, semanticScore: number | null) {
   if (kind === 'exact') return 'Birebir 5+ kelime eşleşmesi';
-  const scoreText = semanticScore !== null ? ` (${formatScore(semanticScore)})` : '';
-  if (kind === 'semantic') return `Anlamsal benzerlik${scoreText}`;
-  return `Birebir + anlamsal örtüşme${scoreText}`;
+  const s = semanticScore !== null ? ` (${formatScore(semanticScore)})` : '';
+  if (kind === 'semantic') return `Anlamsal benzerlik${s}`;
+  return `Birebir + anlamsal örtüşme${s}`;
 }

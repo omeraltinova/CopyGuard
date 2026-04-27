@@ -97,6 +97,8 @@ async def migrate_schema(connection) -> None:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_label VARCHAR(64)"))
     if "section_breakdown" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN section_breakdown TEXT"))
+    if "tfidf_score" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN tfidf_score REAL"))
 
 
 def _normalize_setting_value(key: str, current: dict) -> dict:

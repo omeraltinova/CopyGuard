@@ -1,6 +1,6 @@
 # Kopya Tespit Sistemi — Proje Planı
 
-> Bu doküman, projeyi sıfırdan kurması için bir **AI kod ajanına** yönelik yazılmıştır. Ajan, bu plandaki kararları tek doğru kabul eder ve fazları sırayla uygular. Her kararın **gerekçesi** belirtilmiştir; ajan çelişkili bir durumla karşılaştığında gerekçeye göre tutarlı seçim yapmalıdır.
+> Bu doküman, projenin mimari kararlarını ve uygulama detaylarını içerir. AI kod ajanları için tek doğru kaynak olarak kullanılır.
 
 ---
 
@@ -8,395 +8,240 @@
 
 **Ne:** Üniversite hocalarının öğrenci ödevlerini (Türkçe metin) toplu yükleyip kopya/intihal tespiti yapabildiği, **local-first**, açık kaynak bir masaüstü uygulaması.
 
-**Akademik bağlam:** Bu proje bir **AI dersi proje ödevi** olarak teslim edilecek. Bu nedenle **klasik (MinHash) + AI (embedding + LLM)** hibrit yaklaşım vardır; sadece API'ye prompt yollayan bir wrapper değildir. Rapor + benchmark + canlı demo birlikte teslim edilir.
+**Akademik bağlam:** AI dersi proje ödevi. **Klasik (MinHash + TF-IDF) + AI (embedding + LLM)** hibrit yaklaşım; sadece API wrapper değil. Rapor + benchmark + canlı demo birlikte teslim edilir.
 
-**Kullanıcı:** Tek hoca, tek makine. Çoklu kullanıcı / multi-tenant / cloud yok. Hoca kendi makinesinde çalıştırır, kendi API anahtarını sağlar.
+**Kullanıcı:** Tek hoca, tek makine. Çoklu kullanıcı / multi-tenant / cloud yok.
 
 **Kapsam:**
 - ✅ Direkt kopya (kelime kelime, paragraf yer değiştirmeli)
 - ✅ Paraphrase (kelimeler değişmiş, anlam aynı)
-- ❌ Dil arası çeviri (Türkçe ↔ İngilizce kopya) — Faz 2
+- ✅ Kısmi kopya (tek bölüm kopyalanmış, geri kalanı özgün)
+- ✅ Teknik terim / ortak referans paylaşımı (TF-IDF)
+- ❌ Dil arası çeviri — Faz 2
 - ❌ Kod ödevleri — kapsam dışı
-- ❌ Görsel/şekil benzerliği — kapsam dışı
-
-**Desteklenen formatlar:** `.docx` ve `.pdf`. Diğer formatlar reddedilir, açıkça hata mesajı döner.
 
 ---
 
 ## 2. Mimari Felsefesi
 
-Üç temel ilke:
-
-1. **Local-first:** Öğrenci ödevleri kullanıcının makinesinden dışarı çıkmaz. Sadece **anonimleştirilmiş metin parçaları** (öğrenci adı/numarası olmadan) AI sağlayıcılarına gider, o da hoca onayıyla. Bu KVKK uyumu ve etik açıdan belirleyici.
-2. **OpenRouter üzerinden LLM:** OpenRouter, tek API key ile 100+ modeli OpenAI uyumlu chat-completions arayüzünden sunar. Hoca settings'ten model adını değiştirerek (örn. `anthropic/claude-3.5-haiku`, `openai/gpt-4o-mini`, `google/gemini-flash-1.5`) sağlayıcı değiştirebilir. Embedding ise her zaman yerel (`sentence-transformers`) kalır; OpenRouter embedding sunmaz.
-3. **Tek process, tek port:** Frontend Next.js olarak build edilir, FastAPI tarafından static dosya olarak servis edilir. Kullanıcı `python -m backend.main` çalıştırır, tarayıcısında `localhost:8000` açılır. Ayrı dev server, CORS, port çatışması yok.
+1. **Local-first:** Öğrenci ödevleri kullanıcının makinesinden dışarı çıkmaz. Sadece anonimleştirilmiş metin parçaları AI sağlayıcılarına gider.
+2. **OpenRouter üzerinden LLM:** Tek key ile 100+ model. Embedding her zaman yerel (`sentence-transformers`).
+3. **Tek process, tek port:** Frontend Next.js static export → FastAPI servis eder.
 
 ---
 
 ## 3. Teknoloji Stack'i
 
-| Katman | Teknoloji | Versiyon | Gerekçe |
-|---|---|---|---|
-| Python | CPython | 3.11+ | sentence-transformers ve modern type hint desteği için |
-| Paket yönetimi | **uv** | latest | pip+venv'den 10–100× hızlı, lock dosyası deterministik |
-| Backend framework | **FastAPI** | 0.115+ | Async-first, OpenAPI auto-gen, pydantic ile tip güvenliği |
-| ORM | **SQLAlchemy** | 2.x (async) | aiosqlite ile birlikte; SQLite için yeterli, PG'ye geçiş kolay |
-| DB | **SQLite** | (built-in) | Local single-user için ideal; PG kurulumu kullanıcıya yük |
-| Async DB driver | aiosqlite | latest | SQLAlchemy async desteği için |
-| MinHash/LSH | **datasketch** | 1.6+ | Olgun kütüphane; sıfırdan yazmak gereksiz |
-| Doküman parse | python-docx + **pymupdf** | latest | docx için python-docx, PDF için pymupdf (hızlı) |
-| Embedding (yerel) | **sentence-transformers** | 3.x | HuggingFace modelleri için standart |
-| LLM API | **OpenRouter** (httpx ile çağrı) | n/a | OpenAI uyumlu chat-completions; tek key ile 100+ model |
-| Frontend | **Next.js** | 14+ (App Router) | Static export desteği; SPA olarak çalışır |
-| Styling | **Tailwind CSS** | 3.x | Utility-first, hızlı prototipleme |
-| UI components | **shadcn/ui** | latest | Erişilebilir, kopyalanan component'ler (vendor lock-in yok) |
-| Tip kontrolü (FE) | TypeScript | 5.x | Tip güvenliği |
-| Testing (BE) | pytest + httpx + pytest-asyncio | latest | Async endpoint testi için httpx.AsyncClient |
-| Lint/format | **ruff** + **black** + eslint + prettier | latest | Hızlı, modern |
-
-**Reddedilen alternatifler ve sebepleri:**
-- Electron → bundle çok büyük (~150 MB), Faruk'un Python+JS stack'iyle uyumsuz
-- Streamlit/Gradio → custom UI esnekliği yetersiz; profesyonel görünümlü tool için yetersiz
-- PostgreSQL → local-first için aşırı; kullanıcının PG kurması beklenemez
-- pgvector / FAISS / sqlite-vec → bu ölçekte gereksiz; brute-force cosine yeterli (aşağıda detayı var)
-- Celery / RQ → Redis dependency gerekir; FastAPI BackgroundTasks MVP için yeterli
-- Polars / pandas → veri işleme dataframe gerektirmiyor; standart Python list/dict ile çözülüyor
+| Katman | Teknoloji | Versiyon |
+|---|---|---|
+| Python | CPython | 3.11+ |
+| Paket yönetimi | uv | latest |
+| Backend | FastAPI | 0.115+ |
+| ORM | SQLAlchemy async | 2.x |
+| DB | SQLite + aiosqlite | — |
+| MinHash | datasketch | 1.6+ |
+| TF-IDF | scikit-learn | latest |
+| Doküman parse | python-docx + pymupdf | latest |
+| Embedding | sentence-transformers | 3.x |
+| LLM | OpenRouter via httpx | — |
+| Frontend | Next.js 14+ (App Router, static export) | — |
+| Styling | Tailwind CSS | 3.x |
+| Tip | TypeScript | 5.x |
+| Test | pytest + httpx + pytest-asyncio | — |
+| Lint | ruff + eslint | — |
 
 ---
 
 ## 4. Klasör Yapısı
 
 ```
-kopya-tespit/                    # proje kökü (ad değişebilir)
-├── pyproject.toml               # uv + Python deps
+kopya-tespit/
+├── pyproject.toml
 ├── uv.lock
-├── README.md                    # nasıl kurulur, nasıl çalıştırılır
-├── PLAN.md                      # bu doküman
+├── README.md
+├── PLAN.md
 ├── .gitignore
-├── .python-version              # 3.11
 ├── backend/
-│   ├── __init__.py
-│   ├── main.py                  # FastAPI app + static serve + uvicorn launcher
+│   ├── main.py                  # FastAPI app + static serve + uvicorn
 │   ├── config.py                # AppConfig (pydantic-settings), ~/.kopya-tespit yolu
 │   ├── api/
-│   │   ├── __init__.py
 │   │   ├── courses.py
-│   │   ├── assignments.py
-│   │   ├── submissions.py       # upload endpoint'i burada
-│   │   ├── analysis.py          # analyze trigger + status
-│   │   ├── pairs.py             # similarity pair detail + review
+│   │   ├── assignments.py       # upload + bölüm tespiti buraya bağlı
+│   │   ├── submissions.py
+│   │   ├── analysis.py
+│   │   ├── pairs.py
+│   │   ├── serializers.py       # tfidf_score, section alanları dahil
 │   │   └── settings.py
-│   ├── core/                    # Katman 1: klasik IR (AI yok)
-│   │   ├── __init__.py
-│   │   ├── extraction.py        # docx/pdf → düz metin
-│   │   ├── normalize.py         # Türkçe-aware unicode normalize
-│   │   ├── shingling.py         # k-gram üretimi
-│   │   ├── minhash.py           # datasketch wrapper
-│   │   ├── matcher.py           # eşleşen pasajların karakter offset'leri
-│   │   └── cli.py               # standalone CLI: bir klasördeki dosyaları analiz et
-│   ├── ai/                      # Katman 2 ve 3
-│   │   ├── __init__.py
-│   │   ├── llm_client.py        # OpenRouter chat-completions (httpx, settings'ten okur)
-│   │   ├── embeddings.py        # cümle embedding'i (yerel sentence-transformers)
-│   │   ├── semantic_match.py    # cümle çiftleri için cosine similarity
-│   │   ├── llm_judge.py         # OpenRouter ile yapılandırılmış JSON çıktı
-│   │   └── prompts.py           # prompt template'leri (Türkçe)
+│   ├── core/
+│   │   ├── extraction.py
+│   │   ├── normalize.py
+│   │   ├── shingling.py
+│   │   ├── minhash.py
+│   │   ├── matcher.py
+│   │   ├── sections.py          # detect_sections(), SECTION_PATTERNS, SECTION_ORDER
+│   │   └── cli.py
+│   ├── ai/
+│   │   ├── llm_client.py
+│   │   ├── embeddings.py
+│   │   ├── semantic_match.py
+│   │   ├── llm_judge.py
+│   │   └── prompts.py
 │   ├── pipeline/
-│   │   ├── __init__.py
-│   │   └── orchestrator.py      # 3 katmanı orkestre eden ana akış
+│   │   └── orchestrator.py      # 5 sinyal + LLM orkestrasyon
 │   ├── db/
-│   │   ├── __init__.py
-│   │   ├── models.py            # SQLAlchemy modeller
-│   │   ├── session.py           # async engine + session factory
-│   │   └── migrations/          # alembic dosyaları
-│   ├── eval/                    # AI dersi raporu için
-│   │   ├── __init__.py
-│   │   ├── synthetic.py         # sentetik kopya üretici
-│   │   ├── metrics.py           # precision/recall/F1
-│   │   ├── benchmark.py         # ablation runner
-│   │   └── README.md            # eval nasıl çalıştırılır
-│   └── static/                  # Next.js export çıktısı (gitignore)
-├── frontend/
-│   ├── package.json
-│   ├── next.config.js           # output: 'export' modu
-│   ├── tailwind.config.ts
-│   ├── tsconfig.json
-│   ├── components.json          # shadcn/ui config
-│   └── app/
-│       ├── layout.tsx
-│       ├── page.tsx             # dashboard (ders listesi)
-│       ├── courses/
-│       │   └── [courseId]/
-│       │       └── page.tsx     # ders detayı + ödev listesi
-│       ├── assignments/
-│       │   └── [assignmentId]/
-│       │       └── page.tsx     # ödev detayı + upload + sonuç listesi
-│       ├── compare/
-│       │   └── [pairId]/
-│       │       └── page.tsx     # yan yana diff view
-│       └── settings/
-│           └── page.tsx         # AI provider, key, threshold
-└── tests/
-    ├── conftest.py
-    ├── core/
-    │   ├── test_normalize.py
-    │   ├── test_shingling.py
-    │   ├── test_minhash.py
-    │   └── test_matcher.py
-    ├── ai/
-    │   ├── test_embeddings.py
-    │   └── test_llm_judge.py
-    ├── api/
-    │   └── test_endpoints.py
-    └── data/                    # test fixture dosyaları
-        ├── sample.docx
-        ├── sample.pdf
-        └── plagiarism_pairs/    # bilinen kopya çiftleri (eval için)
+│   │   ├── models.py
+│   │   └── session.py           # migrate_schema() ile inline migration
+│   └── eval/
+│       ├── synthetic.py
+│       ├── metrics.py
+│       ├── benchmark.py
+│       └── README.md
+└── frontend/
+    ├── app/
+    │   ├── layout.tsx
+    │   └── page.tsx             # tek sayfa SPA (tüm UI burada)
+    └── lib/
+        ├── api.ts
+        └── utils.ts
 ```
-
-**Kullanıcı verisi yolu (kod dışında):**
-```
-~/.kopya-tespit/
-├── config.json                  # model, threshold ve UI ayarları; API key içermez
-├── app.db                       # SQLite veritabanı
-├── uploads/
-│   └── {assignment_id}/
-│       └── {submission_id}_{original_filename}
-└── models/                      # indirilen embedding modelleri (HuggingFace cache)
-```
-
-**Sebep:** Kod güncellendiğinde kullanıcı verisi kaybolmasın, repo'ya yanlışlıkla student data commit edilmesin.
 
 ---
 
 ## 5. Veri Modeli
 
-### ER ilişkileri
+### ER İlişkileri
 
 ```
-courses (1) ──< (N) assignments (1) ──< (N) submissions
-                                            │
-                                            └─< (N) embedding_chunks
-
-assignments (1) ──< (N) similarity_pairs >── (1) submissions ×2
+courses (1) ──< (N) assignments (1) ──< (N) submissions ──< (N) embedding_chunks
+                        │
+                        └──< (N) analysis_runs ──< (N) similarity_pairs
+                        └──< (N) similarity_pairs
 ```
 
-### SQLAlchemy şeması (özet)
+### Güncel SQLAlchemy Şeması (özet, sadece kritik kolonlar)
 
 ```python
-class Course(Base):
-    __tablename__ = "courses"
-    id: Mapped[str] = mapped_column(primary_key=True)  # uuid4
-    name: Mapped[str]
-    instructor_name: Mapped[str | None]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
-    assignments: Mapped[list["Assignment"]] = relationship(back_populates="course", cascade="all, delete-orphan")
-
-class Assignment(Base):
-    __tablename__ = "assignments"
-    id: Mapped[str] = mapped_column(primary_key=True)
-    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id"))
-    title: Mapped[str]
-    description: Mapped[str | None]
-    status: Mapped[str]  # "draft" | "analyzing" | "completed" | "failed"
-    progress: Mapped[float] = mapped_column(default=0.0)  # 0-1
-    created_at: Mapped[datetime]
-    analyzed_at: Mapped[datetime | None]
-    course: Mapped["Course"] = relationship(back_populates="assignments")
-    submissions: Mapped[list["Submission"]] = relationship(back_populates="assignment", cascade="all, delete-orphan")
-
 class Submission(Base):
-    __tablename__ = "submissions"
-    id: Mapped[str] = mapped_column(primary_key=True)
-    assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.id"))
-    student_name: Mapped[str]
-    filename: Mapped[str]
-    file_path: Mapped[str]              # ~/.kopya-tespit/uploads/{aid}/{sid}_{name}
-    extracted_text: Mapped[str]         # normalize edilmemiş ham metin
-    minhash_signature: Mapped[bytes | None]  # datasketch.MinHash.serialize()
-    uploaded_at: Mapped[datetime]
-    assignment: Mapped["Assignment"] = relationship(back_populates="submissions")
-    chunks: Mapped[list["EmbeddingChunk"]] = relationship(back_populates="submission", cascade="all, delete-orphan")
+    id, assignment_id, student_name, filename, file_path
+    extracted_text: str
+    minhash_signature: bytes | None
+    sections_json: str | None          # detect_sections() çıktısı, JSON
 
-class EmbeddingChunk(Base):
-    __tablename__ = "embedding_chunks"
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    submission_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
-    sentence_index: Mapped[int]
-    sentence_text: Mapped[str]
-    char_start: Mapped[int]              # ham metindeki başlangıç offset'i
-    char_end: Mapped[int]
-    embedding: Mapped[bytes]             # numpy array, np.save -> bytes
-    submission: Mapped["Submission"] = relationship(back_populates="chunks")
+class AnalysisRun(Base):
+    id, assignment_id
+    mode: str                          # "hybrid" | "full_ai"
+    status: str                        # "queued" | "running" | "completed" | "failed"
+    progress: float
+    model: str | None
+    settings_snapshot: str | None      # o anki efektif ayarlar
+    pair_count: int
+    created_at, started_at, completed_at
 
 class SimilarityPair(Base):
-    __tablename__ = "similarity_pairs"
-    id: Mapped[str] = mapped_column(primary_key=True)
-    assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.id"))
-    submission_a_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
-    submission_b_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
-    minhash_score: Mapped[float | None]    # Jaccard, 0-1
-    embedding_score: Mapped[float | None]  # max cosine, 0-1
-    llm_category: Mapped[str | None]       # "kelime_kopya" | "paraphrase" | "ortak_kaynak" | "rastlanti"
-    llm_confidence: Mapped[float | None]
-    llm_explanation: Mapped[str | None]
-    matched_spans: Mapped[str | None]      # JSON: [{a_start, a_end, b_start, b_end, kind}]
-    reviewed: Mapped[bool] = mapped_column(default=False)
-    flagged: Mapped[bool] = mapped_column(default=False)
-
-class Setting(Base):
-    __tablename__ = "settings"
-    key: Mapped[str] = mapped_column(primary_key=True)
-    value: Mapped[str]   # JSON string
+    id, assignment_id
+    run_id: str | None                 # FK → analysis_runs.id
+    submission_a_id, submission_b_id
+    minhash_score: float | None
+    embedding_score: float | None
+    tfidf_score: float | None          # sklearn TF-IDF cosine
+    llm_category: str | None           # kelime_kopya | paraphrase | ortak_kaynak | rastlanti
+    llm_confidence: float | None
+    llm_explanation: str | None
+    matched_spans: str | None          # JSON [{a_start, a_end, b_start, b_end, kind}]
+    max_section_semantic: float | None # en yüksek bölüm semantic skoru
+    max_section_ngram: float | None    # en yüksek bölüm n-gram Jaccard
+    max_section_label: str | None      # en yüksek skora sahip bölüm adı
+    section_breakdown: str | None      # JSON [{section, semantic, ngram}]
+    reviewed: bool
+    flagged: bool
 ```
 
-**Index'ler:**
-- `assignments(course_id)`
-- `submissions(assignment_id)`
-- `embedding_chunks(submission_id)`
-- `similarity_pairs(assignment_id, minhash_score DESC, embedding_score DESC)`
+### Migration Stratejisi
+
+Alembic yerine `migrate_schema()` (session.py içinde). Her kolon için `PRAGMA table_info` ile varlık kontrolü, yoksa `ALTER TABLE ADD COLUMN`. Uygulama başlarken otomatik çalışır.
 
 ---
 
 ## 6. Tespit Pipeline'ı — Algoritma Detayları
 
-Pipeline `backend/pipeline/orchestrator.py` içindeki `run_analysis(assignment_id: str)` fonksiyonu tarafından çalıştırılır. Aşağıdaki sıra **kesindir**.
+Pipeline `backend/pipeline/orchestrator.py::run_analysis()` tarafından çalıştırılır.
 
-### 6.1 Metin Çıkarımı (`backend/core/extraction.py`)
+### 6.1 Metin Çıkarımı & Normalizasyon
 
-- **`.docx`**: `python-docx` ile paragraflar tek tek alınır. Tablolar düz metne çevrilir (hücreler space ile ayrılır). Başlık/altbaşlık dahil edilir.
-- **`.pdf`**: `pymupdf` (`fitz`) ile sayfa sayfa metin çıkarılır. `page.get_text("text")` kullanılır.
-- **OCR YOK** — taranmış PDF'ler için: `extracted_text` boş veya 100 karakterden kısaysa submission `failed_extraction=true` ile işaretlenir; analiz dışında bırakılır, UI'da kullanıcıya bildirilir.
+- `.docx`: python-docx, paragraf + tablo
+- `.pdf`: pymupdf, sayfa bazında
+- Türkçe normalizasyon: Unicode NFC, İ/ı-aware casefold, noktalama temizleme
 
-**Çıktı:** Tek bir `str` (ham, hiç dokunulmamış metin).
+### 6.2 Bölüm Tespiti (`core/sections.py`)
 
-### 6.2 Türkçe Normalizasyon (`backend/core/normalize.py`)
+Upload sırasında çalışır, `submissions.sections_json`'a yazılır.
 
-Adımlar (sırayla):
-1. **Unicode NFC**: `unicodedata.normalize("NFC", text)` — farklı sistemlerden gelen karakterlerin standardize edilmesi.
-2. **Casefold**: `text.casefold()` — `lower()` **kullanılmaz** (Türkçe İ/ı bug'ı). Test case: `"İSTANBUL".lower()` ≠ `"istanbul"` ama `"İSTANBUL".casefold() == "i̇stanbul"` (yine sorunlu) → **özel handling**: önce `text.replace("İ", "i").replace("I", "ı").lower()` ile Türkçe-aware lowercasing yapılır, sonra casefold.
-3. **Noktalama temizliği**: regex `[^\w\s]` boşlukla değiştirilir. Türkçe karakterler korunur (`\w` Unicode flag ile).
-4. **Whitespace collapse**: birden fazla boşluk → tek boşluk; trim.
+5 kanon bölüm: `problem`, `literature`, `results`, `limitations`, `future_work`.
 
-**Stemming/lemmatization YOK** — direkt kopya tespitinde "geliyor" ile "geldi" farklı olmalı.
+TR + EN başlık regex pattern'leri; rakam/Roma rakamı ön eki opsiyonel (`1. Giriş`, `II. Yöntem` vb.).
 
-**Saklanan iki versiyon:** `extracted_text` (ham), `normalized_text` (normalize edilmiş). MinHash normalize üzerinden, embedding ham cümleler üzerinden çalışır (modeller kendi tokenizer'ını kullanır).
+### 6.3 MinHash + LSH
 
-### 6.3 Katman 1: MinHash + LSH (`backend/core/{shingling,minhash}.py`)
+- `datasketch.MinHash(num_perm=128)`, k=5 shingle
+- Default eşik: **0.15** (önceki 0.30'dan düşürüldü — kısmi kopya yakalamak için)
+- LSH threshold: `min(0.20, max(0.05, minhash_threshold))`
 
-**Shingling:**
-- `k=5` kelimelik kayan pencere
-- Kelimeler whitespace ile ayrılır (normalize sonrası)
-- 5'ten kısa metinler için fallback: tüm metni tek shingle yap
+### 6.4 Embedding + Semantic Match
 
-**MinHash:**
-- `datasketch.MinHash(num_perm=128)`
-- Her shingle `update(shingle.encode("utf-8"))` ile eklenir
-- Submission yüklendiğinde hesaplanıp `submissions.minhash_signature` kolonuna serialize edilir (`m.serialize()` → bytes)
+- `intfloat/multilingual-e5-large` (~2 GB)
+- Cümle segmentasyonu → NxM cosine matrisi
+- `embedding_score` = ağırlıklı maksimum; `embedding_chunks` tablosuna kaydedilir
+- **Bölüm embedding**: aynı LRU-cached model, bölüm metinleri toplu encode; `section_embs_by_sub` dict'ine yazılır
+- `pair_keys`'e ekleme eşiği: `score ≥ llm_trigger_embedding (0.70)` veya `strong_match_count ≥ 3`
 
-**LSH:**
-- `datasketch.MinHashLSH(threshold=0.5, num_perm=128)` (band/row otomatik)
-- Analiz başlangıcında o assignment'taki tüm submission'lar LSH'a yüklenir
-- Her submission için `lsh.query(m)` ile aday komşu listesi alınır
-- Tüm çiftler için **gerçek Jaccard** (`m1.jaccard(m2)`) hesaplanır
+### 6.5 Bölüm N-gram
 
-**Threshold (settings'ten konfigüre edilebilir):**
-- Default: 0.3 (aday listesi için), pair olarak kaydetmek için: 0.2 (düşük tutup AI katmanlarına bırakırız)
+- Tüm çift kombinasyonları için (O(n²), ucuz string op)
+- Her paylaşılan bölüm için 5-gram Jaccard
+- `section_ngram_pairs`'e ekleme eşiği: `max_ng ≥ 0.25`
 
-**Eşleşen pasaj lokalizasyonu (`backend/core/matcher.py`):**
-- MinHash sadece skoru verir; **hangi pasajların eşleştiğini** verme.
-- İki submission arasında ortak shingle'lar bulunur, normalize edilmiş metinde karakter offset'leri tespit edilir.
-- Ham metne **yaklaşık eşleştirme** ile back-mapping yapılır (normalize sırasında karakter sayıları değiştiğinden):
-  - Strateji: Her shingle için normalize text'te bulunduğu konumu, ham text'e SequenceMatcher ile geri eşle.
-  - Sonuç: `[{a_start, a_end, b_start, b_end, kind: "exact"}]` listesi → `similarity_pairs.matched_spans`
+### 6.6 TF-IDF Cosine
 
-### 6.4 Katman 2: Embedding Tabanlı Semantik Eşleşme (`backend/ai/{embeddings,semantic_match}.py`)
+- `sklearn.TfidfVectorizer(ngram_range=(1,2), sublinear_tf=True, max_df=0.95)`
+- Tüm submissionlar için sparse matrix, cosine similarity (O(n²) ama sparse)
+- `to_thread` ile event loop'u bloklamaz
+- `tfidf_pairs`'e ekleme eşiği: `score ≥ 0.60`
 
-**Cümle segmentasyonu:**
-- Türkçe için **basit yaklaşım**: regex ile `[.!?]\s+` üzerinden ayır + minimum 5 kelimelik cümleler.
-- (İyileştirme alanı: `tr_stanza` veya `spaCy` Türkçe model. Faz 1.5'e bırakıldı.)
-
-**Embedding üretimi:**
-- **Default (yerel):** `intfloat/multilingual-e5-large` via `sentence-transformers`. İlk çalıştırmada ~2 GB indirir, `~/.kopya-tespit/models/` cache'lenir.
-- **Alternatif (yerel, daha küçük):** `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` (~470 MB)
-- **API alternatifi:** OpenRouter embedding sunmadığı için bu projede embedding her zaman yereldir. İleride OpenAI embedding API gibi ek bir kanal istenirse bağımsız bir client eklenir; OpenRouter LLM bağımlılığı bundan etkilenmez.
-- **Kritik:** `multilingual-e5-large` modeli için input prefix'i gerekli: cümleler `"query: " + cumle` ya da `"passage: " + cumle` olarak verilir. `embeddings.py` bunu otomatik halletmeli.
-
-**Saklama:**
-- Her cümle → 1024-d vektör (e5-large için). `np.float32` olarak `np.save` → bytes → `embedding_chunks.embedding` kolonu.
-- Submission yüklendiğinde hesaplanıp DB'ye yazılır.
-
-**Eşleşme:**
-- İki submission'ın cümleleri arası NxM cosine similarity matrisi.
-- **Sadece MinHash + embedding ile aday olarak işaretlenmiş çiftler** için hesaplanır (tüm çiftler için değil — performans).
-- **Ek mantık:** İki submission arasında en az 3 cümle çifti `cosine ≥ 0.85` ise paraphrase adayı.
-- `embedding_score` = matristeki maksimum cosine değeri.
-- Eşleşen cümle çiftleri `matched_spans` listesine `kind: "semantic"` olarak eklenir.
-
-**Vektör DB GEREKMİYOR:** Bir assignment'ta tipik olarak 30-200 submission, her biri 30-100 cümle. Çift sayısı NxM = ~10.000 brute-force karşılaştırması, milisaniyeler. FAISS/pgvector overengineering olur.
-
-### 6.5 Aday Çift Birleştirme (`backend/pipeline/orchestrator.py`)
-
-- Layer 1'den gelen aday çiftler ∪ Layer 2'den gelen aday çiftler → tek liste, deduplike.
-- Her çift için her iki skor da kaydedilir (biri null olabilir → o katman aday olarak vermemiş demektir).
-- LLM analizine gidecek çiftler için filtre: `minhash_score ≥ 0.3 OR embedding_score ≥ 0.7` (settings).
-
-### 6.6 Katman 3: LLM Hakem (`backend/ai/llm_judge.py`)
-
-**Çağrı yapısı:**
-- OpenRouter `POST {api_base}/chat/completions` endpoint'ine `httpx.AsyncClient` ile istek atılır. Settings'teki `model` (örn. `anthropic/claude-3.5-haiku`) doğrudan payload'a yazılır.
-- **Yapılandırılmış JSON çıktı** zorunlu: payload'a `response_format={"type": "json_object"}` eklenir; modeller bunu desteklemiyorsa prompt JSON şemasını da içerir.
-- **Türkçe prompt** (template `prompts.py` içinde, aşağıda örnek).
-- Her çift için **tek çağrı**, hem MinHash hem embedding skorlarıyla birlikte gönderilir.
-- Anonimleştirme: prompt'a öğrenci adı/numarası **gönderilmez**, sadece "Submission A" ve "Submission B" ve metin parçaları.
-
-**Prompt iskeleti (`prompts.py`):**
+### 6.7 Pair Keys Birleşimi
 
 ```python
-JUDGE_SYSTEM = """Sen akademik intihal tespitinde uzman bir hakemsin.
-Sana iki ödevden alınmış metin parçaları verilecek. Bu iki metni karşılaştırıp
-aşağıdaki kategorilerden birine sınıflandır:
-
-- "kelime_kopya": birebir veya çok yakın kelime kopyalaması var
-- "paraphrase": kelimeler farklı ama cümle yapısı/anlam aynı, kasıtlı yeniden yazma izlenimi
-- "ortak_kaynak": her iki metin de aynı kaynaktan (ders kitabı, vikipedi vb.) alıntılamış olabilir
-- "rastlanti": benzerlik tesadüfi, ortak konu nedeniyle
-
-Çıktını mutlaka geçerli JSON olarak ver:
-{
-  "kategori": "<yukarıdaki dört değerden biri>",
-  "guven": <0.0 ile 1.0 arasında ondalık>,
-  "aciklama": "<bir-iki cümle Türkçe gerekçe>"
-}"""
-
-JUDGE_USER_TEMPLATE = """MinHash benzerliği: {minhash_score:.2f}
-Embedding benzerliği: {embedding_score:.2f}
-
---- Submission A ---
-{text_a}
-
---- Submission B ---
-{text_b}
-
---- Eşleşen pasajlar (varsa) ---
-{matched_excerpts}
-"""
+pair_keys = set(minhash_scores)
+          | {k for k,r in semantic_results.items() if r.score >= 0.70 or r.strong_match_count >= 3}
+          | section_ngram_pairs
+          | tfidf_pairs
 ```
 
-**Hata yönetimi:**
-- LLM hata verirse veya invalid JSON dönerse: pair'in `llm_*` alanları null bırakılır, UI "AI analizi yapılamadı" der ama MinHash/embedding skorları gösterilir.
-- Rate limit (HTTP 429) ve timeout için 3× retry, exponential backoff (`httpx` üzerinde elle yazılan basit backoff loop'u).
+### 6.8 LLM Tetik Koşulları
 
-**Pasaj uzunluğu:** Submission'lar uzun olabilir. Sadece `matched_spans`'tan ±200 karakter context alınıp gönderilir, full text değil. Token tasarrufu + odaklı analiz.
+```python
+minhash ≥ 0.15 OR embedding ≥ 0.70 OR section_ngram ≥ 0.50 OR tfidf ≥ 0.75
+```
+
+API key yoksa atlanır. Rate limit (429) → kalan çiftler LLM'siz kaydedilir.
+
+### 6.9 Flagleme
+
+```python
+flagged = (
+    minhash ≥ minhash_threshold
+    OR embedding ≥ llm_trigger_embedding
+    OR section_ngram ≥ 0.50
+    OR tfidf ≥ 0.75
+)
+```
+
+### 6.10 Tam AI Modu
+
+Tüm çift kombinasyonları doğrudan OpenRouter'a gönderilir; MinHash/embedding aday filtresi yok. `full_ai_max_chars_per_submission` ile metin kısaltılır. SSE ile ilerleme takibi.
 
 ---
 
-## 7. AI Sağlayıcı Konfigürasyonu
-
-`backend/ai/llm_client.py` OpenRouter'a chat-completions çağrısı yapan ince bir `httpx.AsyncClient` sarıcısıdır; ayarları settings tablosundan okur. Modeller doğrudan OpenRouter slug'ı olarak yazılır (örn. `anthropic/claude-3.5-haiku`, `openai/gpt-4o-mini`).
-
-**Settings yapısı (settings tablosunda JSON value'lar):**
+## 7. Ayarlar Yapısı
 
 ```json
 {
@@ -406,292 +251,186 @@ Embedding benzerliği: {embedding_score:.2f}
     "api_key": null,
     "api_base": "https://openrouter.ai/api/v1",
     "max_tokens": 1000,
-    "temperature": 0.0
+    "temperature": 0.0,
+    "full_ai_max_chars_per_submission": 12000
   },
   "embedding": {
     "mode": "local",
     "local_model": "intfloat/multilingual-e5-large"
   },
   "thresholds": {
-    "minhash_jaccard": 0.3,
+    "minhash_jaccard": 0.15,
     "embedding_cosine": 0.85,
-    "llm_trigger_minhash": 0.3,
-    "llm_trigger_embedding": 0.7
+    "llm_trigger_minhash": 0.15,
+    "llm_trigger_embedding": 0.70,
+    "section_ngram": 0.25,
+    "tfidf_cosine": 0.60
   }
 }
 ```
 
-**API key güvenliği:** OpenRouter key'i settings/config JSON'a yazılmaz. Kullanıcı proje kökündeki `.env` dosyasına `KOPYA_TESPIT_OPENROUTER_API_KEY=...` girer; `.env` `.gitignore` içindedir. API ve UI sadece key'in var/yok durumunu gösterir.
+Env override'ları (`KOPYA_TESPIT_*` prefix) settings tablosundan önce gelir ve UI'dan değiştirilemez.
 
 ---
 
 ## 8. REST API Endpoint'leri
 
-Tüm endpoint'ler `/api/*` altında. JSON request/response (multipart sadece upload için).
-
 | Method | Path | Amaç |
 |---|---|---|
-| GET | `/api/courses` | Tüm dersleri listele |
+| GET | `/api/courses` | Tüm dersler |
 | POST | `/api/courses` | Ders oluştur |
-| GET | `/api/courses/{course_id}` | Ders + ödev listesi |
-| PATCH | `/api/courses/{course_id}` | Ders bilgilerini güncelle |
-| DELETE | `/api/courses/{course_id}` | Ders sil (cascade) |
-| POST | `/api/courses/{course_id}/assignments` | Ödev oluştur |
+| GET | `/api/courses/{id}` | Ders + ödev listesi |
+| PATCH | `/api/courses/{id}` | Güncelle |
+| DELETE | `/api/courses/{id}` | Sil (cascade) |
+| POST | `/api/courses/{id}/assignments` | Ödev oluştur |
 | GET | `/api/assignments/{id}` | Ödev + submission listesi |
-| DELETE | `/api/assignments/{id}` | Ödev sil |
-| POST | `/api/assignments/{id}/submissions` | Tek/çoklu dosya upload (multipart) |
+| PATCH | `/api/assignments/{id}` | Güncelle |
+| DELETE | `/api/assignments/{id}` | Sil |
+| POST | `/api/assignments/{id}/submissions` | Dosya upload (multipart) |
 | DELETE | `/api/submissions/{id}` | Submission sil |
-| POST | `/api/assignments/{id}/analyze` | Analizi başlat (BackgroundTask) |
-| GET | `/api/assignments/{id}/status` | Analiz durumu (polling için) |
-| GET | `/api/assignments/{id}/pairs` | Şüpheli çift listesi (filter+sort param'ları) |
-| GET | `/api/pairs/{pair_id}` | Pair detayı + diff bilgisi |
-| PATCH | `/api/pairs/{pair_id}` | reviewed/flagged toggle |
-| GET | `/api/settings` | Ayarları getir (API key'ler maskeli) |
-| PUT | `/api/settings` | Ayarları güncelle |
-| POST | `/api/settings/test-llm` | Mevcut LLM ayarıyla test çağrısı yap |
-| POST | `/api/settings/test-embedding` | Embedding ayarını test et |
-
-**Static serve:** `/` ve `/_next/*` ve diğer Next.js export çıktıları FastAPI tarafından `backend/static/` altından servis edilir. SPA fallback: bilinmeyen path'ler `index.html`'e döner.
-
----
-
-## 9. Frontend Sayfaları
-
-### 9.1 Dashboard (`/`)
-- Ders kartları
-- "Yeni ders" butonu
-- Her ders kartında: ödev sayısı, son aktivite
-
-### 9.2 Ders Detayı (`/courses/[courseId]`)
-- Ders adı (düzenlenebilir)
-- Ödev listesi tablosu: başlık, durum, submission sayısı, oluşturma tarihi
-- "Yeni ödev" butonu
-
-### 9.3 Ödev Detayı (`/assignments/[assignmentId]`)
-- **Sol panel:** Submission listesi (drag-drop upload alanı, tek tek silme)
-- **Sağ panel:**
-  - "Analizi başlat" butonu (status'a göre disabled/loading)
-  - Analiz tamamlandığında: şüpheli çift listesi, sortable (skor, tarih, kategori), filterable (eşik, kategori)
-  - Her satır → "İncele" butonu → Compare sayfasına git
-
-### 9.4 Compare View (`/compare/[pairId]`) — **EN KRİTİK SAYFA**
-- İki kolonda yan yana submission text'leri
-- Eşleşen pasajlar **renkli vurgulanmış** (farklı renk: exact match vs. semantic match)
-- Üst bilgi paneli: MinHash skoru, embedding skoru, LLM kategori + güven + açıklama
-- Alt: "Onayla → kopya", "Reddet → temiz", "Manuel inceleme gerekli"
-- Klavye kısayolları: J/K çiftler arası geçiş, F flag, R reviewed
-
-**Vurgulama kütüphanesi:** Önerilen `react-diff-viewer-continued` veya custom span-based renderer. `matched_spans` JSON'dan offset'lere göre `<mark>` tag'leri.
-
-### 9.5 Settings (`/settings`)
-- AI Provider grubu: model dropdown (preset listesi + custom), API key input (password tipi), test butonu
-- Embedding grubu: yerel/API toggle, model adı, test
-- Threshold grubu: 4 slider, "varsayılana dön" butonu
-- Save → `PUT /api/settings`
+| POST | `/api/assignments/{id}/analyze` | Analiz başlat |
+| POST | `/api/assignments/{id}/reset-analysis` | Analizi sıfırla |
+| GET | `/api/assignments/{id}/events` | SSE progress |
+| GET | `/api/assignments/{id}/status` | Anlık durum |
+| GET | `/api/assignments/{id}/runs` | Run geçmişi |
+| GET | `/api/assignments/{id}/runs/compare` | Hibrit vs Tam AI karşılaştırma |
+| GET | `/api/assignments/{id}/pairs` | Çift listesi (`?run_id=`) |
+| GET | `/api/pairs/{id}` | Çift detayı + tam metin |
+| PATCH | `/api/pairs/{id}` | reviewed/flagged |
+| GET | `/api/settings` | Ayarlar (key maskeli) |
+| PUT | `/api/settings` | Kaydet |
+| POST | `/api/settings/test-llm` | LLM bağlantı testi |
+| POST | `/api/settings/test-embedding` | Embedding testi |
 
 ---
 
-## 10. Türkçe-Özgü Konular (Test Et!)
+## 9. Frontend — Sayfa Yapısı
 
-Bu konular için `tests/core/test_normalize.py` mutlaka olmalı:
+Tek sayfa SPA (`app/page.tsx`). Tüm state React hooks ile yönetilir.
 
-1. **Büyük/küçük harf:** `İSTANBUL` ↔ `istanbul`, `IRAK` ↔ `ırak`
-2. **Özel karakterler:** `ğ ü ş ı ö ç` korunmalı
-3. **Unicode formları:** Composed `é` (U+00E9) vs. decomposed `é` (U+0065 + U+0301) — NFC sonrası eşit olmalı
-4. **Apostroflar:** `Türkiye'de` → `türkiye de` (apostrof noktalama olarak temizlenir)
-5. **Sayılar:** `2024'te` → `2024 te` (apostrof temizlenir, sayı kalır)
+### Ana Layout
 
-**Stemmer YOK** uyarısı: bilerek atılmış. "geliyorum" ile "geldim" eşit sayılmaz; bu doğru çünkü öğrenci direkt kopyalıyorsa fiil çekimine dokunmaz.
-
----
-
-## 11. Eval ve Benchmark (`backend/eval/`)
-
-**AI dersi raporunun en güçlü kısmı bu.**
-
-### 11.1 Sentetik Veri Üretimi (`synthetic.py`)
-
-Wikipedia veya açık ders notlarından 50 farklı paragraf alınır (seed corpus). Bunlardan:
-
-- **20 temiz** ödev (her biri farklı seed, doğal yazım)
-- **15 kelime kopyası** (seed paragraf %90+ verbatim, küçük kelime değişiklikleri)
-- **10 paraphrase** (seed paragraf yeniden yazılmış — LLM ile üretilebilir veya manuel)
-- **5 çeviri kopya** (İngilizce kaynaktan Türkçe'ye çevrilmiş — Faz 2 testi için)
-
-Her ödevin "ground truth label" listesi `eval/data/ground_truth.json` içinde.
-
-### 11.2 Metrikler (`metrics.py`)
-
-- **Pair-level**: precision, recall, F1
-- **Per-category accuracy**: confusion matrix (predicted vs. actual)
-- **Runtime**: her katmanın ortalama süresi (ms / submission)
-
-### 11.3 Ablation (`benchmark.py`)
-
-Sırayla çalıştır, her seferinde sonuçları kaydet:
-
-| Konfigürasyon | precision | recall | F1 | süre |
-|---|---|---|---|---|
-| Sadece Layer 1 (MinHash) | ? | ? | ? | ? |
-| Sadece Layer 2 (Embedding) | ? | ? | ? | ? |
-| Layer 1 + 2 (LLM yok) | ? | ? | ? | ? |
-| Layer 1 + 2 + 3 (full pipeline) | ? | ? | ? | ? |
-
-**CLI:** `uv run python -m backend.eval.benchmark --config full > results.md`
-
-### 11.4 Threshold Tuning
-
-`benchmark.py` farklı eşiklerle çalıştırılır, ROC eğrisi çizilir (matplotlib + sonuç PNG dosyası). Bu da rapora görsel olarak girer.
-
----
-
-## 12. İmplementasyon Fazları
-
-Ajan bu sırayı takip eder. Her fazın **acceptance criteria**'sı belirtilmiştir.
-
-### Faz 0 — Setup (1 oturum)
-- [ ] `git init`, `.gitignore`, `README.md` (kurulum talimatları için boş template)
-- [ ] `pyproject.toml` (uv ile, tüm Python deps listelendi)
-- [ ] `frontend/` Next.js scaffold (`npx create-next-app@latest --ts --tailwind --app`)
-- [ ] `next.config.js`'e `output: 'export'`, `distDir: '../backend/static'`
-- [ ] shadcn/ui init: `npx shadcn-ui@latest init`
-- [ ] `backend/main.py`: FastAPI app + StaticFiles mount, "Hello" endpoint
-- [ ] Build script: `npm run build` (frontend'de) → backend/static doluyor
-- [ ] Run script: `uv run python -m backend.main` → localhost:8000'de Next.js sayfası geliyor
-
-**AC:** `localhost:8000` boş Next.js anasayfası gösterir; `/api/health` `{"ok": true}` döner.
-
-### Faz 1 — Core Engine + CLI (2-3 oturum)
-- [ ] `backend/core/extraction.py` — docx ve pdf reader'lar + unit testleri
-- [ ] `backend/core/normalize.py` — Türkçe normalize + 5+ test case
-- [ ] `backend/core/shingling.py` — k-gram üretici
-- [ ] `backend/core/minhash.py` — datasketch wrapper
-- [ ] `backend/core/matcher.py` — eşleşen pasaj lokalizasyonu
-- [ ] `backend/core/cli.py` — `python -m backend.core.cli /path/to/folder` → JSON çıktı
-
-**AC:** CLI bir klasördeki .docx/.pdf'leri okuyup şüpheli çiftleri JSON olarak basar. UI yok, DB yok.
-
-### Faz 2 — Database + Settings (1 oturum)
-- [ ] `backend/db/models.py` — yukarıdaki şema
-- [ ] `backend/db/session.py` — async engine
-- [ ] `backend/db/migrations/` — alembic init + ilk migration
-- [ ] `backend/config.py` — `~/.kopya-tespit/` yolu, default settings yazma
-- [ ] İlk çalıştırmada SQLite'ı oluştur, default ayarları seed et
-
-**AC:** İlk çalıştırmada `~/.kopya-tespit/app.db` oluşur, settings tablosunda default değerler vardır.
-
-### Faz 3 — Backend API (2-3 oturum)
-- [ ] Tüm REST endpoint'leri (yukarıdaki tabloyu takip et)
-- [ ] Upload handler: dosyayı `~/.kopya-tespit/uploads/{aid}/` altına kopyalar, extraction'ı arka planda yapar
-- [ ] FastAPI BackgroundTask ile analiz tetikleme
-- [ ] Status polling endpoint
-- [ ] pytest + httpx ile her endpoint için en az 1 test
-
-**AC:** API tek tek curl ile test edilebilir. Ders/ödev/submission CRUD çalışıyor. Faz 1 algoritması bağlanmış.
-
-### Faz 4 — AI Layer (2 oturum)
-- [ ] `backend/ai/llm_client.py` — OpenRouter chat-completions client (httpx)
-- [ ] `backend/ai/embeddings.py` — yerel sentence-transformers
-- [ ] `backend/ai/semantic_match.py` — cosine similarity
-- [ ] `backend/ai/llm_judge.py` — JSON çıktılı çağrı
-- [ ] `backend/ai/prompts.py`
-- [ ] Settings test endpoint'leri (`/api/settings/test-*`)
-- [ ] Mock LLM ile testler (gerçek API çağrısı yapmadan)
-
-**AC:** Settings'e geçerli bir OpenRouter key girildiğinde, `/api/settings/test-llm` 200 + örnek yanıt döner. Embedding üretimi çalışıyor.
-
-### Faz 5 — Pipeline Orchestrator (1 oturum)
-- [ ] `backend/pipeline/orchestrator.py` — `run_analysis(assignment_id)` fonksiyonu
-- [ ] 3 katmanı sırayla çalıştırır
-- [ ] Progress kaydı: `assignments.progress` 0 → 1
-- [ ] Hata durumunda `status="failed"`, error mesajı log
-
-**AC:** Hazır submission'lı bir assignment için `/api/assignments/{id}/analyze` çağrısı sonucu DB'de `similarity_pairs` doluyor.
-
-### Faz 6 — Frontend UI (3-4 oturum)
-- [ ] Layout + navigation
-- [ ] Dashboard
-- [ ] Ders detay
-- [ ] Ödev detay (upload UI dahil)
-- [ ] Compare view (en zor sayfa, ekstra zaman ayır)
-- [ ] Settings sayfası
-
-**AC:** End-to-end: hoca yeni ders oluşturur → ödev ekler → 3-4 dosya yükler → analizi başlatır → sonuçları görür → bir çifti incelemek için Compare'e gider → flag'ler.
-
-### Faz 7 — Eval (1-2 oturum)
-- [ ] `backend/eval/synthetic.py` — sentetik dataset üretici
-- [ ] `backend/eval/metrics.py` — precision/recall/F1
-- [ ] `backend/eval/benchmark.py` — ablation runner
-- [ ] `backend/eval/README.md` — nasıl çalıştırılır
-
-**AC:** `uv run python -m backend.eval.benchmark` sonuç tablosunu yazdırır. Rapora alınabilir markdown formatında.
-
-### Faz 8 — Polish (opsiyonel, demo öncesi)
-- [ ] README.md tam yazıldı (screenshot'lar dahil)
-- [ ] Ekran kayıtlı demo videosu (rapora link)
-- [ ] PyInstaller ile tek dosyalı binary denemesi (Faz 2 hedefi)
-
----
-
-## 13. Setup ve Çalıştırma
-
-### İlk kurulum (geliştirici)
-```bash
-# 1. uv yükle (yoksa)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 2. proje
-git clone <repo>
-cd kopya-tespit
-
-# 3. Python deps
-uv sync
-
-# 4. Frontend deps + build
-cd frontend && npm install && npm run build && cd ..
-
-# 5. Çalıştır
-uv run python -m backend.main
+```
+Navbar (sticky): brand | breadcrumb | tema/ayarlar/health
+Sidebar (lg:sticky): dersler + ödevler listesi
+Main (2-kolon grid xl):
+  Sol: upload+analiz paneli | şüpheli çiftler paneli
+  Sağ: karşılaştırma paneli
 ```
 
-### Geliştirme (frontend hot reload için)
-- Backend: `uv run python -m backend.main --dev` (port 8000)
-- Frontend: `cd frontend && npm run dev` (port 3000, backend'e proxy)
-- Build alındığında frontend tek port'a çekilir.
+### Şüpheli Çiftler Paneli
 
-### Test
-```bash
-uv run pytest                                  # tüm testler
-uv run pytest tests/core/                      # sadece core
-uv run python -m backend.eval.benchmark        # eval
+- Her `AnalysisRun` için ayrı accordion item
+- Başlık: mod etiketi, durum badge'i, tarih, çift sayısı
+- Seçili (genişletilmiş) run içinde: filtre tabları + çift listesi
+- Farklı run'a tıklanınca API çağrısı ile o run'ın çiftleri yüklenir
+- Her çift kartı: öğrenci adları, skor etiketleri (MinHash/Embed/TF-IDF/Bölüm), LLM kategori, İncele + Flag
+
+### Karşılaştırma Paneli
+
+- Seçili çiftin metinleri yan yana, vurgulu pasajlar
+- Başlık: skorlar, LLM açıklaması, İncelendi butonu
+- **Büyütme butonu (⤢)**: tam ekran ComparisonModal açar
+  - Modal: Escape ile kapanır, daha geniş text box'lar, tam skor detayı
+
+### Settings Modal
+
+- LLM: model, API base, key durumu, max token, temperature, tam AI karakter limiti
+- Embedding: yerel model adı
+- Eşikler: 6 alan (MinHash, Embedding, LLM tetik x2, Bölüm n-gram, TF-IDF)
+
+### Tip Tanımları (kritik güncellemeler)
+
+```typescript
+type Pair = {
+  id: string; run_id: string | null;
+  submission_a_name: string; submission_b_name: string;
+  minhash_score: number | null;
+  embedding_score: number | null;
+  tfidf_score: number | null;              // YENİ
+  llm_category: string | null;
+  llm_confidence: number | null;
+  llm_explanation: string | null;
+  matched_spans: Span[];
+  max_section_semantic: number | null;     // YENİ
+  max_section_ngram: number | null;        // YENİ
+  max_section_label: string | null;        // YENİ
+  section_breakdown: SectionScore[];       // YENİ
+  reviewed: boolean; flagged: boolean;
+};
+
+type AppSettings = {
+  thresholds: {
+    minhash_jaccard: number;
+    embedding_cosine: number;
+    llm_trigger_minhash: number;
+    llm_trigger_embedding: number;
+    section_ngram: number;     // YENİ
+    tfidf_cosine: number;      // YENİ
+  };
+  // ...
+};
 ```
 
 ---
 
-## 14. Açık Kararlar / Ajan Sorabilir
+## 10. Türkçe-Özgü Konular
 
-Aşağıdaki noktalar plan içinde varsayım olarak kararlaştırıldı; ajan implementasyon sırasında alternatif önerebilir ama default olarak bunları kullanır:
+`tests/core/test_normalize.py`:
+1. `İSTANBUL` ↔ `istanbul` (İ/ı handling)
+2. `ğ ü ş ı ö ç` korunmalı
+3. Unicode NFC: composed vs decomposed eşit
+4. Apostroflar: `Türkiye'de` → `türkiye de`
 
-1. **Proje adı:** Plan boyunca `kopya-tespit` placeholder kullanıldı. Faruk son adı belirleyecek.
-2. **Default LLM modeli:** OpenRouter slug'ı `anthropic/claude-3.5-haiku` (ucuz, hızlı, Türkçe iyi). Hoca settings'ten model alanını değiştirerek diğer OpenRouter modellerine geçebilir.
-3. **Auth:** Yok (local single-user). İleride paylaşılan lab makinesi için eklenebilir.
-4. **Sürüm kontrolü:** Submission güncellemeleri yok — yüklenen dosya silinene kadar değişmez.
-5. **Çoklu dil desteği:** UI sadece Türkçe. Multi-language ileri sürüm.
-
----
-
-## 15. Ajan İçin Davranış Kuralları
-
-1. **Plan dışına çıkma:** Yeni kütüphane eklemek istersen, gerekçesini PR mesajında belirt. Plan, default kararları içerir.
-2. **Test yazmadan ilerleme:** Her core/ai modülü için en az 1 unit test. Test olmadan PR yok.
-3. **Türkçe stringler:** UI metinleri, hata mesajları, log'lar Türkçe. Kod, docstring, commit mesajı İngilizce.
-4. **Commit boyutu:** Bir commit = bir mantıksal değişiklik. Faz'ı tek commit'e sıkıştırma.
-5. **SQLAlchemy 2.x sözdizimi:** `Mapped[...]` ve `mapped_column(...)` kullan; legacy `Column(...)` kullanma.
-6. **Async-first:** Tüm IO async. Senkron sadece CPU-bound (MinHash hesabı vb.).
-7. **Error handling:** Her endpoint için yapılandırılmış error response (`{"error": "...", "code": "..."}`).
-8. **Logging:** `loguru` veya stdlib `logging` — yapılandırılmış. Print yok.
-9. **Faz'ları sırayla bitir:** Faz X tamamlanmadan Faz X+1'e başlama (acceptance criteria sağlanmadan).
+Stemmer YOK (bilerek): `geliyorum` ≠ `geldim`, direkt kopya birebir dizi taşır.
 
 ---
 
-**Plan sonu.** Ajan bu dokümanı tek doğru kaynak olarak alır. Faruk değişiklik isterse plan güncellenir, sonra ajana iletilir.
+## 11. Eval ve Benchmark
+
+### Ablation Tablosu Hedefi
+
+| Konfigürasyon | Precision | Recall | F1 |
+|---|---|---|---|
+| Sadece MinHash (eşik 0.30) | ? | ? | ? |
+| Sadece MinHash (eşik 0.15) | ? | ? | ? |
+| MinHash + Embedding | ? | ? | ? |
+| MinHash + TF-IDF | ? | ? | ? |
+| MinHash + Embedding + Bölüm | ? | ? | ? |
+| Full pipeline (5 sinyal + LLM) | ? | ? | ? |
+
+---
+
+## 12. İmplementasyon Fazları — Mevcut Durum
+
+| Faz | Konu | Durum |
+|-----|------|-------|
+| 0 | Setup, scaffold | ✅ Tamamlandı |
+| 1 | Core Engine (MinHash, matcher, CLI) | ✅ Tamamlandı |
+| 2 | Database + Settings | ✅ Tamamlandı |
+| 3 | Backend API | ✅ Tamamlandı |
+| 4 | AI Layer (embedding + LLM) | ✅ Tamamlandı |
+| 5 | Pipeline Orchestrator | ✅ Tamamlandı |
+| 5a | Bölüm Tespiti (sections.py) | ✅ Tamamlandı |
+| 5b | TF-IDF Cosine sinyali | ✅ Tamamlandı |
+| 6 | Frontend UI | ✅ Tamamlandı |
+| 6a | Run accordion (oturum bazında görünüm) | ✅ Tamamlandı |
+| 6b | Karşılaştırma büyütme modali | ✅ Tamamlandı |
+| 6c | Ayarlar: section_ngram + tfidf_cosine eşikleri | ✅ Tamamlandı |
+| 7 | Eval / Benchmark | 🔄 Kısmen — ablation tablosu eksik |
+| 8 | Polish (demo, README screenshot) | ⬜ Bekliyor |
+
+---
+
+## 13. Davranış Kuralları (Ajan İçin)
+
+1. Plan dışı kütüphane eklenirse gerekçe belirtilir.
+2. Her core/ai modülü için en az 1 unit test.
+3. UI metinleri, hata mesajları, loglar Türkçe; kod/docstring/commit İngilizce.
+4. SQLAlchemy 2.x: `Mapped[...]` + `mapped_column()`, legacy `Column()` yok.
+5. Async-first: tüm IO async; senkron sadece CPU-bound.
+6. Faz completion kriteri sağlanmadan sonraki faza geçilmez.
+
+---
+
+**Plan sonu.** Faruk değişiklik isterse önce plan güncellenir, sonra ajan uygular.

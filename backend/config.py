@@ -28,6 +28,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "llm_trigger_minhash": 0.15,
         "llm_trigger_embedding": 0.7,
         "section_ngram": 0.25,
+        "tfidf_cosine": 0.6,
     },
 }
 

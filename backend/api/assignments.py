@@ -120,7 +120,7 @@ async def upload_submissions(
         if suffix not in SUPPORTED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail={"error": "Sadece .docx ve .pdf dosyaları yüklenebilir.", "code": "unsupported_file"},
+                detail={"error": "Sadece .docx, .pdf, .md ve .txt dosyaları yüklenebilir.", "code": "unsupported_file"},
             )
 
         submission_id = str(uuid4())

@@ -379,7 +379,6 @@ export default function Home() {
             </div>
             <div>
               <h1 className="text-base font-bold leading-tight tracking-[-0.03em] md:text-lg">Kopya Tespit</h1>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-moss dark:text-brass">Local-first</p>
             </div>
           </div>
 
@@ -472,7 +471,6 @@ export default function Home() {
                       onClick={() => { setSidebarCollapsed(false); setSaId(item.id); }}
                       title={item.title}>
                       {item.title.charAt(0).toUpperCase()}
-                      <StatusBadge status={item.status} />
                     </button>
                   ))}
                 </>
@@ -551,7 +549,6 @@ export default function Home() {
                         <span className="truncate font-medium">{item.title}</span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-ink/50 dark:text-text-primary-dark/50">
                           {item.submission_count} dosya · {item.pair_count} çift
-                          <StatusBadge status={item.status} />
                         </span>
                       </button>
                     )}
@@ -576,9 +573,44 @@ export default function Home() {
             {/* LEFT */}
             <section className="space-y-5">
               {/* Upload & Analyze */}
-              <Panel title="Dosya yükle ve analiz et">
+              <Panel title={assignment ? 'Dosya yükle ve analiz et' : (selectedCourse ? selectedCourse.name : 'Hoş geldin')}>
                 {!assignment ? (
-                  <EmptyState text="Devam etmek için sol menüden bir ders ve ödev seç." />
+                  selectedCourse ? (
+                    <div className="space-y-4">
+                      {selectedCourse.instructor_name && (
+                        <p className="text-xs text-ink/50 dark:text-text-primary-dark/50">
+                          {selectedCourse.instructor_name}
+                        </p>
+                      )}
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Metric label="Ödev" value={String(selectedCourse.assignment_count)} />
+                        <Metric label="Toplam dosya" value={String((selectedCourse.assignments ?? []).reduce((s, a) => s + a.submission_count, 0))} />
+                        <Metric label="Toplam çift" value={String((selectedCourse.assignments ?? []).reduce((s, a) => s + a.pair_count, 0))} />
+                      </div>
+                      {(selectedCourse.assignments ?? []).length > 0 && (
+                        <div className="space-y-1.5">
+                          <h3 className="text-[10px] font-bold uppercase tracking-[0.15em] text-moss dark:text-brass">Ödevler</h3>
+                          {(selectedCourse.assignments ?? []).map(item => (
+                            <button
+                              key={item.id}
+                              className="flex w-full items-center justify-between rounded border border-ink/10 bg-parchment/30 px-3 py-2.5 text-left transition hover:border-ink/25 hover:bg-paper dark:border-text-primary-dark/10 dark:bg-panel-dark/30 dark:hover:border-text-primary-dark/25 dark:hover:bg-surface-dark"
+                              onClick={() => setSaId(item.id)}>
+                              <div className="min-w-0">
+                                <strong className="text-sm">{item.title}</strong>
+                                <p className="mt-0.5 flex items-center gap-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+                                  {item.submission_count} dosya · {item.pair_count} çift
+                                  <StatusBadge status={item.status} />
+                                </p>
+                              </div>
+                              <ChevronRight className="ml-2 h-4 w-4 shrink-0 text-ink/30 dark:text-text-primary-dark/30" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <EmptyState text="Devam etmek için sol menüden bir ders seç." />
+                  )
                 ) : (
                   <div className="space-y-4">
                     <div className="grid gap-2 sm:grid-cols-4">
@@ -593,7 +625,7 @@ export default function Home() {
                       </div>
                     )}
                     <form className="flex flex-col gap-2 sm:flex-row" onSubmit={e => void uploadFiles(e)}>
-                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf" multiple onChange={(e: ChangeEvent<HTMLInputElement>) => setFiles(e.target.files)} />
+                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf,.md,.txt" multiple onChange={(e: ChangeEvent<HTMLInputElement>) => setFiles(e.target.files)} />
                       <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy || !files?.length}>
                         <FileUp className="mr-1.5 inline h-4 w-4" />Yükle
                       </button>

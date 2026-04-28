@@ -5,7 +5,7 @@ from pathlib import Path
 import fitz
 from docx import Document
 
-SUPPORTED_EXTENSIONS = {".docx", ".pdf"}
+SUPPORTED_EXTENSIONS = {".docx", ".pdf", ".md", ".txt"}
 
 
 def extract_text(file_path: str | Path) -> str:
@@ -16,8 +16,10 @@ def extract_text(file_path: str | Path) -> str:
         return extract_docx_text(path)
     if suffix == ".pdf":
         return extract_pdf_text(path)
+    if suffix in {".md", ".txt"}:
+        return extract_plain_text(path)
 
-    raise ValueError("Desteklenmeyen dosya formatı. Sadece .docx ve .pdf kabul edilir.")
+    raise ValueError("Desteklenmeyen dosya formatı. .docx, .pdf, .md veya .txt kabul edilir.")
 
 
 def extract_docx_text(file_path: str | Path) -> str:
@@ -45,3 +47,7 @@ def extract_pdf_text(file_path: str | Path) -> str:
                 parts.append(text)
 
     return "\n".join(parts)
+
+
+def extract_plain_text(file_path: str | Path) -> str:
+    return Path(file_path).read_text(encoding="utf-8")

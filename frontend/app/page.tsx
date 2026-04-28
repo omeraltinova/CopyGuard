@@ -349,6 +349,7 @@ export default function Home() {
   async function openPair(pid: string) {
     await runAction(async () => {
       setSelectedPair(await apiGet<PairDetail>(`/api/pairs/${pid}`));
+      setExpandComparison(true);
     });
   }
   async function updatePair(pid: string, patch: Partial<Pair>) {
@@ -578,8 +579,7 @@ export default function Home() {
 
         {/* MAIN CONTENT */}
         <section className="min-w-0 p-4 lg:p-6">
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,0.85fr)]">
-            {/* LEFT */}
+          <div className="space-y-5">
             <section className="space-y-5">
               {/* Upload & Analyze */}
               <Panel title={assignment ? 'Dosya yükle ve analiz et' : (selectedCourse ? selectedCourse.name : 'Hoş geldin')}>
@@ -665,44 +665,7 @@ export default function Home() {
                       </button>
                     </div>
                     {runs.length > 0 && (
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/report.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
-                          CSV raporu indir
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/report.html${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
-                          HTML raporu aç
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/high-risk-pairs.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
-                          High-risk CSV
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/per-document-summary.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
-                          Belge özeti CSV
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/semantic-heatmap.svg${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
-                          Heatmap SVG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/semantic-heatmap.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
-                          Heatmap PNG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/topic-distribution.svg`} target="_blank" rel="noreferrer">
-                          Konu grafiği SVG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/topic-distribution.png`} target="_blank" rel="noreferrer">
-                          Konu grafiği PNG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/cluster-plot.svg`} target="_blank" rel="noreferrer">
-                          Cluster plot SVG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/cluster-plot.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
-                          Cluster plot PNG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/dendrogram.svg`} target="_blank" rel="noreferrer">
-                          Dendrogram SVG
-                        </a>
-                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/dendrogram.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
-                          Dendrogram PNG
-                        </a>
-                      </div>
+                      <ReportCenter assignmentId={assignment.id} selectedRunId={selectedRunId} />
                     )}
                     <div className="grid gap-2 sm:grid-cols-2">
                       {(assignment.submissions ?? []).map(sub => (
@@ -759,21 +722,6 @@ export default function Home() {
                 )}
               </Panel>
             </section>
-
-            {/* RIGHT — Compare */}
-            <section className="space-y-5">
-              <Panel title="Karşılaştırma">
-                {!selectedPair ? (
-                  <EmptyState text="Bir eşleşmeyi incele butonuyla aç." />
-                ) : (
-                  <CompareContent
-                    pair={selectedPair}
-                    onMarkReviewed={() => void updatePair(selectedPair.id, { reviewed: true })}
-                    onExpand={() => setExpandComparison(true)}
-                  />
-                )}
-              </Panel>
-            </section>
           </div>
         </section>
       </div>
@@ -800,6 +748,66 @@ export default function Home() {
       {/* SETTINGS MODAL */}
       {settingsShow && <SettingsModal onClose={() => setSettingsShow(false)} dark={dark} />}
     </main>
+  );
+}
+
+function ReportCenter({ assignmentId, selectedRunId }: { assignmentId: string; selectedRunId: string }) {
+  const runQuery = selectedRunId ? `?run_id=${selectedRunId}` : '';
+  const assignmentBase = `/api/assignments/${assignmentId}`;
+  const visualBase = `${assignmentBase}/visuals`;
+  return (
+    <section className="rounded-lg border border-ink/10 bg-parchment/25 p-3 dark:border-text-primary-dark/10 dark:bg-panel-dark/25">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h3 className="text-xs font-bold tracking-[-0.01em]">Rapor merkezi</h3>
+          <p className="mt-0.5 text-[11px] text-ink/50 dark:text-text-primary-dark/50">Dışa aktar, paylaş veya görsel çıktıları incele.</p>
+        </div>
+        {selectedRunId && <span className="rounded-full bg-ink/10 px-2 py-1 text-[10px] text-ink/55 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/55">Seçili oturum</span>}
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <ReportAction href={`${assignmentBase}/report.html${runQuery}`} label="HTML rapor" desc="Genel inceleme sayfası" external />
+        <ReportAction href={`${assignmentBase}/report.csv${runQuery}`} label="Pair scores CSV" desc="Tüm çift skorları" />
+        <ReportAction href={`${assignmentBase}/high-risk-pairs.csv${runQuery}`} label="High-risk CSV" desc="Yüksek riskli çiftler" />
+        <ReportAction href={`${assignmentBase}/per-document-summary.csv${runQuery}`} label="Belge özeti CSV" desc="Konu ve komşular" />
+      </div>
+
+      <div className="mt-3 overflow-hidden rounded border border-ink/10 bg-paper/55 dark:border-text-primary-dark/10 dark:bg-surface-dark/45">
+        <VisualExportRow title="Semantic heatmap" desc="Benzerlik matrisi" svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
+        <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" svg={`${visualBase}/topic-distribution.svg`} png={`${visualBase}/topic-distribution.png`} />
+        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" svg={`${visualBase}/cluster-plot.svg`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
+        <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" svg={`${visualBase}/dendrogram.svg`} png={`${visualBase}/dendrogram.png${runQuery}`} />
+      </div>
+    </section>
+  );
+}
+
+function ReportAction({ href, label, desc, external = false }: { href: string; label: string; desc: string; external?: boolean }) {
+  return (
+    <a
+      className="group rounded border border-ink/12 bg-paper px-3 py-2.5 text-left transition hover:border-ink/30 hover:bg-paper/80 dark:border-text-primary-dark/12 dark:bg-surface-dark dark:hover:border-text-primary-dark/30"
+      href={href}
+      target={external ? '_blank' : undefined}
+      rel={external ? 'noreferrer' : undefined}
+    >
+      <span className="block text-xs font-bold group-hover:text-ember">{label}</span>
+      <span className="mt-0.5 block text-[10px] text-ink/45 dark:text-text-primary-dark/45">{desc}</span>
+    </a>
+  );
+}
+
+function VisualExportRow({ title, desc, svg, png }: { title: string; desc: string; svg: string; png: string }) {
+  return (
+    <div className="flex flex-col gap-2 border-b border-ink/10 px-3 py-2.5 last:border-0 dark:border-text-primary-dark/10 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-xs font-bold">{title}</p>
+        <p className="mt-0.5 text-[10px] text-ink/45 dark:text-text-primary-dark/45">{desc}</p>
+      </div>
+      <div className="grid w-full grid-cols-2 overflow-hidden rounded border border-ink/15 sm:w-36 dark:border-text-primary-dark/15">
+        <a className="px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={svg} target="_blank" rel="noreferrer">SVG</a>
+        <a className="border-l border-ink/15 px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={png} target="_blank" rel="noreferrer">PNG</a>
+      </div>
+    </div>
   );
 }
 

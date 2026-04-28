@@ -1,6 +1,15 @@
 import numpy as np
 
-from backend.ai.embeddings import deserialize_vector, serialize_vector, split_sentences
+from backend.ai.embeddings import LocalEmbeddingModel, deserialize_vector, serialize_vector, split_sentences
+
+
+class FakeSentenceTransformer:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def encode(self, texts, **kwargs):
+        self.calls += 1
+        return [[float(len(text)), 1.0] for text in texts]
 
 
 def test_split_sentences_keeps_offsets() -> None:
@@ -19,3 +28,15 @@ def test_vector_roundtrip() -> None:
     restored = deserialize_vector(serialize_vector(vector))
 
     np.testing.assert_allclose(restored, vector)
+
+
+def test_local_embedding_model_uses_disk_cache(tmp_path, monkeypatch) -> None:
+    fake = FakeSentenceTransformer()
+    model = LocalEmbeddingModel("test-model", cache_dir=str(tmp_path))
+    monkeypatch.setattr(model, "_load_model", lambda: fake)
+
+    first = model.encode(["aynı metin"])
+    second = model.encode(["aynı metin"])
+
+    assert fake.calls == 1
+    assert first.tolist() == second.tolist()

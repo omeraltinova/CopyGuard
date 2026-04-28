@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -23,10 +23,25 @@ from backend.api.serializers import (
     serialize_settings,
     serialize_submission,
 )
+from backend.api.reports import (
+    cluster_plot_svg,
+    cluster_plot_png,
+    high_risk_pairs_csv,
+    dendrogram_svg,
+    dendrogram_png,
+    pairs_csv,
+    pairs_html_report,
+    per_document_summary_csv,
+    semantic_heatmap_png,
+    semantic_heatmap_svg,
+    topic_distribution_png,
+    topic_distribution_svg,
+)
 from backend.config import get_config
-from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text
+from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text, should_skip_file
 from backend.core.minhash import create_minhash, serialize_minhash
 from backend.core.normalize import normalize_text
+from backend.core.preprocessing import clean_corpus_texts
 from backend.core.sections import detect_sections
 from backend.core.shingling import word_shingles
 from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
@@ -113,14 +128,19 @@ async def upload_submissions(
     if assignment is None:
         raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
 
-    uploaded: list[dict] = []
+    extracted_items: list[tuple[str, str, Path, str]] = []
     for file in files:
         filename = Path(file.filename or "odev").name
+        if should_skip_file(filename):
+            continue
         suffix = Path(filename).suffix.lower()
         if suffix not in SUPPORTED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail={"error": "Sadece .docx, .pdf, .md ve .txt dosyaları yüklenebilir.", "code": "unsupported_file"},
+                detail={
+                    "error": "Sadece .docx, .pdf, .pptx, .md ve .txt dosyaları yüklenebilir.",
+                    "code": "unsupported_file",
+                },
             )
 
         submission_id = str(uuid4())
@@ -141,6 +161,13 @@ async def upload_submissions(
                 detail={"error": f"Dosya okunamadı: {filename}", "code": "extraction_failed"},
             ) from exc
 
+        extracted_items.append((submission_id, filename, file_path, extracted_text))
+
+    uploaded: list[dict] = []
+    cleaned_texts = clean_corpus_texts([item[3] for item in extracted_items])
+    for (submission_id, filename, file_path, _), extracted_text in zip(
+        extracted_items, cleaned_texts, strict=True
+    ):
         normalized = normalize_text(extracted_text)
         shingles = word_shingles(normalized)
         minhash_signature = serialize_minhash(create_minhash(shingles)) if shingles else None
@@ -396,6 +423,163 @@ async def list_assignment_pairs(
     return [serialize_pair(pair) for pair in pairs]
 
 
+@router.get("/{assignment_id}/report.csv", response_class=PlainTextResponse)
+async def assignment_pairs_csv(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> PlainTextResponse:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    content = pairs_csv([serialize_pair(pair) for pair in pairs])
+    filename = _safe_filename(f"{assignment.title}-rapor.csv")
+    return PlainTextResponse(
+        content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{assignment_id}/high-risk-pairs.csv", response_class=PlainTextResponse)
+async def assignment_high_risk_pairs_csv(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> PlainTextResponse:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    content = high_risk_pairs_csv([serialize_pair(pair) for pair in pairs])
+    filename = _safe_filename(f"{assignment.title}-high-risk.csv")
+    return PlainTextResponse(
+        content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{assignment_id}/per-document-summary.csv", response_class=PlainTextResponse)
+async def assignment_per_document_summary_csv(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> PlainTextResponse:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    content = per_document_summary_csv(
+        [serialize_submission(submission) for submission in assignment.submissions],
+        [serialize_pair(pair) for pair in pairs],
+    )
+    filename = _safe_filename(f"{assignment.title}-documents.csv")
+    return PlainTextResponse(
+        content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{assignment_id}/report.html", response_class=HTMLResponse)
+async def assignment_pairs_html_report(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    html = pairs_html_report(
+        serialize_assignment(assignment, submission_count=len(assignment.submissions)),
+        [serialize_pair(pair) for pair in pairs],
+    )
+    return HTMLResponse(html)
+
+
+@router.get("/{assignment_id}/visuals/semantic-heatmap.svg")
+async def assignment_semantic_heatmap(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    submissions = [serialize_submission(submission) for submission in assignment.submissions]
+    svg = semantic_heatmap_svg(submissions, [serialize_pair(pair) for pair in pairs])
+    return Response(svg, media_type="image/svg+xml")
+
+
+@router.get("/{assignment_id}/visuals/semantic-heatmap.png")
+async def assignment_semantic_heatmap_png(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    submissions = [serialize_submission(submission) for submission in assignment.submissions]
+    png = semantic_heatmap_png(submissions, [serialize_pair(pair) for pair in pairs])
+    return Response(png, media_type="image/png")
+
+
+@router.get("/{assignment_id}/visuals/topic-distribution.svg")
+async def assignment_topic_distribution(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    svg = topic_distribution_svg([serialize_submission(submission) for submission in assignment.submissions])
+    return Response(svg, media_type="image/svg+xml")
+
+
+@router.get("/{assignment_id}/visuals/topic-distribution.png")
+async def assignment_topic_distribution_png(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    png = topic_distribution_png([serialize_submission(submission) for submission in assignment.submissions])
+    return Response(png, media_type="image/png")
+
+
+@router.get("/{assignment_id}/visuals/cluster-plot.svg")
+async def assignment_cluster_plot(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    svg = cluster_plot_svg([serialize_submission(submission) for submission in assignment.submissions])
+    return Response(svg, media_type="image/svg+xml")
+
+
+@router.get("/{assignment_id}/visuals/cluster-plot.png")
+async def assignment_cluster_plot_png(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    png = cluster_plot_png(
+        [serialize_submission(submission) for submission in assignment.submissions],
+        [serialize_pair(pair) for pair in pairs],
+    )
+    return Response(png, media_type="image/png")
+
+
+@router.get("/{assignment_id}/visuals/dendrogram.svg")
+async def assignment_dendrogram(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    svg = dendrogram_svg([serialize_submission(submission) for submission in assignment.submissions])
+    return Response(svg, media_type="image/svg+xml")
+
+
+@router.get("/{assignment_id}/visuals/dendrogram.png")
+async def assignment_dendrogram_png(
+    assignment_id: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    png = dendrogram_png(
+        [serialize_submission(submission) for submission in assignment.submissions],
+        [serialize_pair(pair) for pair in pairs],
+    )
+    return Response(png, media_type="image/png")
+
+
 def _assignment_status_payload(assignment: Assignment) -> dict:
     return {
         "id": assignment.id,
@@ -452,6 +636,24 @@ async def _pairs_for_run(session: AsyncSession, run_id: str) -> list[SimilarityP
             .where(SimilarityPair.run_id == run_id)
         )
     ).all()
+
+
+async def _assignment_report_data(
+    session: AsyncSession,
+    assignment_id: str,
+    run_id: str | None,
+) -> tuple[Assignment, list[SimilarityPair]]:
+    assignment = await session.get(
+        Assignment,
+        assignment_id,
+        options=[selectinload(Assignment.submissions)],
+    )
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+    run = await _latest_run(session, assignment_id) if run_id is None else await session.get(AnalysisRun, run_id)
+    if run is None or run.assignment_id != assignment_id:
+        return assignment, []
+    return assignment, await _pairs_for_run(session, run.id)
 
 
 def _compare_pairs(left_pairs: list[SimilarityPair], right_pairs: list[SimilarityPair]) -> list[dict]:

@@ -89,6 +89,10 @@ async def migrate_schema(connection) -> None:
 
     if "sections_json" not in sub_cols:
         await connection.execute(text("ALTER TABLE submissions ADD COLUMN sections_json TEXT"))
+    if "topic_cluster" not in sub_cols:
+        await connection.execute(text("ALTER TABLE submissions ADD COLUMN topic_cluster INTEGER"))
+    if "topic_keywords" not in sub_cols:
+        await connection.execute(text("ALTER TABLE submissions ADD COLUMN topic_keywords TEXT"))
     if "max_section_semantic" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_semantic REAL"))
     if "max_section_ngram" not in pair_cols:
@@ -99,6 +103,14 @@ async def migrate_schema(connection) -> None:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN section_breakdown TEXT"))
     if "tfidf_score" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN tfidf_score REAL"))
+    if "chunk_overlap_score" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN chunk_overlap_score REAL"))
+    if "document_semantic_score" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN document_semantic_score REAL"))
+    if "hybrid_score" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN hybrid_score REAL"))
+    if "risk_band" not in pair_cols:
+        await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN risk_band VARCHAR(16)"))
 
 
 def _normalize_setting_value(key: str, current: dict) -> dict:

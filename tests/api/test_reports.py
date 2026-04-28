@@ -1,0 +1,102 @@
+from backend.api.reports import (
+    cluster_plot_svg,
+    cluster_plot_png,
+    dendrogram_svg,
+    dendrogram_png,
+    pairs_csv,
+    pairs_html_report,
+    semantic_heatmap_svg,
+    semantic_heatmap_png,
+    topic_distribution_png,
+    topic_distribution_svg,
+)
+
+
+def test_pairs_csv_contains_risk_and_scores() -> None:
+    content = pairs_csv(
+        [
+            {
+                "risk_band": "high",
+                "hybrid_score": 0.82,
+                "submission_a_name": "A",
+                "submission_b_name": "B",
+                "minhash_score": 0.5,
+            }
+        ]
+    )
+
+    assert "risk_band,hybrid_score" in content
+    assert "high,0.82" in content
+
+
+def test_pairs_html_report_escapes_content() -> None:
+    html = pairs_html_report(
+        {"title": "<Ödev>"},
+        [
+            {
+                "risk_band": "medium",
+                "hybrid_score": 0.5,
+                "submission_a_name": "A<script>",
+                "submission_b_name": "B",
+            }
+        ],
+    )
+
+    assert "&lt;Ödev&gt;" in html
+    assert "A&lt;script&gt;" in html
+    assert "<script>" not in html
+
+
+def test_semantic_heatmap_svg_contains_svg_and_labels() -> None:
+    svg = semantic_heatmap_svg(
+        [
+            {"id": "a", "student_name": "Ayşe"},
+            {"id": "b", "student_name": "Mehmet"},
+        ],
+        [{"submission_a_id": "a", "submission_b_id": "b", "embedding_score": 0.75}],
+    )
+
+    assert svg.startswith("<svg")
+    assert "Semantic Heatmap" in svg
+    assert "Ayşe" in svg
+    assert 'text-anchor="middle"' in svg
+
+
+def test_topic_distribution_svg_contains_cluster_counts() -> None:
+    svg = topic_distribution_svg(
+        [
+            {"topic_cluster": 0, "topic_keywords": ["yapay", "zeka"]},
+            {"topic_cluster": 0, "topic_keywords": ["yapay", "zeka"]},
+            {"topic_cluster": 1, "topic_keywords": ["iklim"]},
+        ]
+    )
+
+    assert svg.startswith("<svg")
+    assert "Konu 1" in svg
+    assert "2 belge" in svg
+
+
+def test_cluster_plot_and_dendrogram_svg_render_topics() -> None:
+    submissions = [
+        {"topic_cluster": 0, "student_name": "Ayşe"},
+        {"topic_cluster": 1, "student_name": "Mehmet"},
+    ]
+
+    assert "Cluster Plot" in cluster_plot_svg(submissions)
+    assert "Dendrogram" in dendrogram_svg(submissions)
+
+
+def test_png_visual_reports_return_png_bytes() -> None:
+    submissions = [
+        {"id": "a", "topic_cluster": 0, "student_name": "Ayşe"},
+        {"id": "b", "topic_cluster": 1, "student_name": "Mehmet"},
+    ]
+    pairs = [{"submission_a_id": "a", "submission_b_id": "b", "document_semantic_score": 0.75}]
+
+    for content in (
+        semantic_heatmap_png(submissions, pairs),
+        topic_distribution_png(submissions),
+        cluster_plot_png(submissions, pairs),
+        dendrogram_png(submissions, pairs),
+    ):
+        assert content.startswith(b"\x89PNG")

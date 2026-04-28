@@ -5,10 +5,11 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text
+from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text, should_skip_file
 from backend.core.matcher import find_matching_spans
 from backend.core.minhash import create_minhash, find_candidate_pairs
 from backend.core.normalize import normalize_text
+from backend.core.preprocessing import clean_corpus_texts
 from backend.core.shingling import word_shingles
 
 
@@ -64,14 +65,24 @@ def main() -> None:
 
 
 def _load_documents(folder: Path) -> list[SubmissionDocument]:
-    documents: list[SubmissionDocument] = []
+    raw_documents: list[tuple[Path, str]] = []
 
     for file_path in sorted(folder.iterdir()):
-        if not file_path.is_file() or file_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        if (
+            not file_path.is_file()
+            or should_skip_file(file_path)
+            or file_path.suffix.lower() not in SUPPORTED_EXTENSIONS
+        ):
             continue
         text = extract_text(file_path)
         if len(text.strip()) < 100:
             continue
+        raw_documents.append((file_path, text))
+
+    documents: list[SubmissionDocument] = []
+    for (file_path, _), text in zip(
+        raw_documents, clean_corpus_texts([text for _, text in raw_documents]), strict=True
+    ):
         documents.append(
             SubmissionDocument(
                 id=file_path.stem,

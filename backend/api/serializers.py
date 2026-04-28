@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from backend.core.scoring import hybrid_similarity_score, risk_band
 from backend.db.models import AnalysisRun, Assignment, Course, Setting, SimilarityPair, Submission
 
 
@@ -51,10 +52,22 @@ def serialize_submission(submission: Submission) -> dict[str, Any]:
         "filename": submission.filename,
         "uploaded_at": iso(submission.uploaded_at),
         "text_length": len(submission.extracted_text or ""),
+        "topic_cluster": submission.topic_cluster,
+        "topic_keywords": json.loads(submission.topic_keywords or "[]"),
     }
 
 
 def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
+    hybrid_score = pair.hybrid_score if pair.hybrid_score is not None else hybrid_similarity_score(
+        minhash_score=pair.minhash_score,
+        document_semantic_score=pair.document_semantic_score,
+        embedding_score=pair.embedding_score,
+        tfidf_score=pair.tfidf_score,
+        chunk_overlap_score=pair.chunk_overlap_score,
+        max_section_semantic=pair.max_section_semantic,
+        max_section_ngram=pair.max_section_ngram,
+    )
+    band = pair.risk_band or risk_band(hybrid_score)
     return {
         "id": pair.id,
         "assignment_id": pair.assignment_id,
@@ -67,7 +80,9 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "submission_b_filename": pair.submission_b.filename if pair.submission_b else None,
         "minhash_score": pair.minhash_score,
         "embedding_score": pair.embedding_score,
+        "document_semantic_score": pair.document_semantic_score,
         "tfidf_score": pair.tfidf_score,
+        "chunk_overlap_score": pair.chunk_overlap_score,
         "llm_category": pair.llm_category,
         "llm_confidence": pair.llm_confidence,
         "llm_explanation": pair.llm_explanation,
@@ -76,6 +91,8 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "max_section_ngram": pair.max_section_ngram,
         "max_section_label": pair.max_section_label,
         "section_breakdown": json.loads(pair.section_breakdown or "[]"),
+        "hybrid_score": hybrid_score,
+        "risk_band": band,
         "reviewed": pair.reviewed,
         "flagged": pair.flagged,
     }

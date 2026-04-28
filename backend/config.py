@@ -30,6 +30,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "section_ngram": 0.25,
         "tfidf_cosine": 0.6,
     },
+    "scoring": {
+        "semantic_weight": 0.30,
+        "tfidf_weight": 0.25,
+        "chunk_weight": 0.25,
+        "minhash_weight": 0.10,
+        "section_weight": 0.10,
+        "low_threshold": 0.40,
+        "high_threshold": 0.65,
+    },
+    "clustering": {
+        "max_k": 10,
+        "top_terms": 8,
+    },
 }
 
 
@@ -86,7 +99,7 @@ class AppConfig(BaseSettings):
 
 def merge_stored_with_defaults(stored: dict[str, Any]) -> dict[str, Any]:
     out = deepcopy(DEFAULT_SETTINGS)
-    for section in ("llm", "embedding", "thresholds"):
+    for section in ("llm", "embedding", "thresholds", "scoring", "clustering"):
         if section in stored and isinstance(stored[section], dict):
             out[section] = {**out[section], **stored[section]}  # type: ignore[assignment]
     return out

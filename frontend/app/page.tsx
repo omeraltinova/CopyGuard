@@ -22,6 +22,7 @@ type Assignment = {
 };
 type Submission = {
   id: string; student_name: string; filename: string; text_length: number;
+  topic_cluster: number | null; topic_keywords: string[];
 };
 type SpanKind = 'exact' | 'semantic' | 'mixed';
 type HighlightRange = { start: number; end: number; kind: SpanKind; score?: number };
@@ -33,11 +34,13 @@ type Pair = {
   id: string; run_id: string | null;
   submission_a_name: string; submission_b_name: string;
   submission_a_filename: string; submission_b_filename: string;
-  minhash_score: number | null; embedding_score: number | null; tfidf_score: number | null;
+  minhash_score: number | null; embedding_score: number | null; document_semantic_score: number | null; tfidf_score: number | null;
+  chunk_overlap_score: number | null;
   llm_category: string | null; llm_confidence: number | null; llm_explanation: string | null;
   matched_spans: Span[];
   max_section_semantic: number | null; max_section_ngram: number | null;
   max_section_label: string | null; section_breakdown: SectionScore[];
+  hybrid_score: number; risk_band: 'low' | 'medium' | 'high';
   reviewed: boolean; flagged: boolean;
 };
 type PairFilter = 'all' | 'definite_copy' | 'copy_candidate' | 'ai_copy' | 'strong_exact' | 'strong_semantic' | 'flagged' | 'unreviewed';
@@ -79,6 +82,12 @@ type AppSettings = {
     llm_trigger_minhash: number; llm_trigger_embedding: number;
     section_ngram: number; tfidf_cosine: number;
   };
+  scoring: {
+    semantic_weight: number; tfidf_weight: number; chunk_weight: number;
+    minhash_weight: number; section_weight: number;
+    low_threshold: number; high_threshold: number;
+  };
+  clustering: { max_k: number; top_terms: number };
 };
 
 /* ------------------------------------------------------------------ */
@@ -625,7 +634,7 @@ export default function Home() {
                       </div>
                     )}
                     <form className="flex flex-col gap-2 sm:flex-row" onSubmit={e => void uploadFiles(e)}>
-                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf,.md,.txt" multiple onChange={(e: ChangeEvent<HTMLInputElement>) => setFiles(e.target.files)} />
+                      <input className="flex-1 rounded border border-dashed border-ink/25 bg-paper px-3 py-2.5 text-sm outline-none transition focus:border-ink/50 dark:border-text-primary-dark/25 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50" type="file" accept=".docx,.pdf,.pptx,.md,.txt" multiple onChange={(e: ChangeEvent<HTMLInputElement>) => setFiles(e.target.files)} />
                       <button className="rounded bg-moss px-4 py-2.5 text-sm font-medium text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy || !files?.length}>
                         <FileUp className="mr-1.5 inline h-4 w-4" />Yükle
                       </button>
@@ -655,12 +664,57 @@ export default function Home() {
                         <RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla
                       </button>
                     </div>
+                    {runs.length > 0 && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/report.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
+                          CSV raporu indir
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/report.html${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
+                          HTML raporu aç
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/high-risk-pairs.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
+                          High-risk CSV
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/per-document-summary.csv${selectedRunId ? `?run_id=${selectedRunId}` : ''}`}>
+                          Belge özeti CSV
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/semantic-heatmap.svg${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
+                          Heatmap SVG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/semantic-heatmap.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
+                          Heatmap PNG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/topic-distribution.svg`} target="_blank" rel="noreferrer">
+                          Konu grafiği SVG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/topic-distribution.png`} target="_blank" rel="noreferrer">
+                          Konu grafiği PNG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/cluster-plot.svg`} target="_blank" rel="noreferrer">
+                          Cluster plot SVG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/cluster-plot.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
+                          Cluster plot PNG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/dendrogram.svg`} target="_blank" rel="noreferrer">
+                          Dendrogram SVG
+                        </a>
+                        <a className="rounded border border-ink/15 py-2.5 text-center text-xs font-medium transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10" href={`/api/assignments/${assignment.id}/visuals/dendrogram.png${selectedRunId ? `?run_id=${selectedRunId}` : ''}`} target="_blank" rel="noreferrer">
+                          Dendrogram PNG
+                        </a>
+                      </div>
+                    )}
                     <div className="grid gap-2 sm:grid-cols-2">
                       {(assignment.submissions ?? []).map(sub => (
                         <div key={sub.id} className="group flex items-center justify-between rounded border border-ink/10 bg-paper px-3 py-2 text-sm transition dark:border-text-primary-dark/10 dark:bg-surface-dark">
                           <div className="min-w-0">
                             <strong className="text-xs sm:text-sm">{sub.student_name}</strong>
                             <span className="block truncate text-[11px] text-ink/50 dark:text-text-primary-dark/50">{sub.filename}</span>
+                            {sub.topic_cluster !== null && (
+                              <span className="mt-1 block truncate text-[10px] text-moss dark:text-brass">
+                                Konu {sub.topic_cluster + 1}{sub.topic_keywords.length ? `: ${sub.topic_keywords.slice(0, 4).join(', ')}` : ''}
+                              </span>
+                            )}
                           </div>
                           <button className="ml-1 shrink-0 rounded p-1.5 text-ink/20 opacity-0 transition hover:text-ember group-hover:opacity-100 dark:text-text-primary-dark/20 dark:hover:text-ember" onClick={() => void deleteSubmission(sub.id)} title="Sil">
                             <Trash2 className="h-3.5 w-3.5" />
@@ -853,9 +907,12 @@ function PairCard({ pair, onOpen, onUpdate }: {
       <div className="min-w-0">
         <strong className="text-xs sm:text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
         <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+          <RiskBadge band={pair.risk_band} score={pair.hybrid_score} />
           <span>MH: {formatScore(pair.minhash_score)}</span>
+          {pair.document_semantic_score !== null && <span>Doc: {formatScore(pair.document_semantic_score)}</span>}
           {pair.embedding_score !== null && <span>Emb: {formatScore(pair.embedding_score)}</span>}
           {pair.tfidf_score !== null && pair.tfidf_score >= 0.4 && <span>TF-IDF: {formatScore(pair.tfidf_score)}</span>}
+          {pair.chunk_overlap_score !== null && pair.chunk_overlap_score > 0 && <span>Blok: {formatScore(pair.chunk_overlap_score)}</span>}
           {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.2 && (
             <span title={pair.max_section_label ?? ''}>
               Bölüm: {formatScore(pair.max_section_ngram)}{pair.max_section_label ? ` (${sectionLabel(pair.max_section_label)})` : ''}
@@ -955,9 +1012,12 @@ function CompareContent({ pair, onMarkReviewed, onExpand, compact = false }: {
         <div className="min-w-0">
           <strong className="text-sm">{pair.submission_a_name} ↔ {pair.submission_b_name}</strong>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink/50 dark:text-text-primary-dark/50">
+            <RiskBadge band={pair.risk_band} score={pair.hybrid_score} />
             <span>MinHash: {formatScore(pair.minhash_score)}</span>
+            {pair.document_semantic_score !== null && <span>Doküman: {formatScore(pair.document_semantic_score)}</span>}
             {pair.embedding_score !== null && <span>Embedding: {formatScore(pair.embedding_score)}</span>}
             {pair.tfidf_score !== null && pair.tfidf_score >= 0.3 && <span>TF-IDF: {formatScore(pair.tfidf_score)}</span>}
+            {pair.chunk_overlap_score !== null && pair.chunk_overlap_score > 0 && <span>Blok örtüşme: {formatScore(pair.chunk_overlap_score)}</span>}
             {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.15 && (
               <span>Bölüm n-gram: {formatScore(pair.max_section_ngram)}{pair.max_section_label ? ` (${sectionLabel(pair.max_section_label)})` : ''}</span>
             )}
@@ -1037,7 +1097,10 @@ function ComparisonModal({ pair, onClose, onMarkReviewed }: {
           {/* Scores row */}
           <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
             <ScorePill label="MinHash" value={pair.minhash_score} />
+            <ScorePill label="Risk" value={pair.hybrid_score} />
+            <ScorePill label="Doküman" value={pair.document_semantic_score} />
             <ScorePill label="Embedding" value={pair.embedding_score} />
+            <ScorePill label="Blok" value={pair.chunk_overlap_score} />
             {pair.tfidf_score !== null && pair.tfidf_score >= 0.3 && <ScorePill label="TF-IDF" value={pair.tfidf_score} />}
             {pair.max_section_ngram !== null && pair.max_section_ngram >= 0.15 && (
               <ScorePill label={`Bölüm (${sectionLabel(pair.max_section_label ?? '')})`} value={pair.max_section_ngram} />
@@ -1245,6 +1308,40 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
               ))}
             </div>
           </fieldset>
+
+          <fieldset>
+            <legend className={sectionCls}>Risk Skoru Ağırlıkları</legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {([
+                ['semantic_weight', 'Doküman semantik', 0, 1, 0.05],
+                ['tfidf_weight', 'TF-IDF', 0, 1, 0.05],
+                ['chunk_weight', 'Blok örtüşme', 0, 1, 0.05],
+                ['minhash_weight', 'MinHash', 0, 1, 0.05],
+                ['section_weight', 'Bölüm', 0, 1, 0.05],
+                ['low_threshold', 'Orta risk eşiği', 0, 1, 0.05],
+                ['high_threshold', 'Yüksek risk eşiği', 0, 1, 0.05],
+              ] as const).map(([k, lb, min, max, step]) => (
+                <label key={k} className="block">
+                  <span className={labelCls}>{lb}</span>
+                  <input className={inputCls} type="number" step={step} min={min} max={max} value={(draft?.scoring as Record<string, number>)?.[k] ?? 0} onChange={e => update('scoring', k, Number(e.target.value))} />
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend className={sectionCls}>Topic Clustering</legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <label className="block">
+                <span className={labelCls}>Max K</span>
+                <input className={inputCls} type="number" min="2" max="50" value={draft?.clustering.max_k ?? 10} onChange={e => update('clustering', 'max_k', Number(e.target.value))} />
+              </label>
+              <label className="block">
+                <span className={labelCls}>Anahtar kelime</span>
+                <input className={inputCls} type="number" min="1" max="20" value={draft?.clustering.top_terms ?? 8} onChange={e => update('clustering', 'top_terms', Number(e.target.value))} />
+              </label>
+            </div>
+          </fieldset>
         </div>
 
         <div className="flex gap-2 border-t border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
@@ -1308,6 +1405,24 @@ function StatusBadge({ status }: { status: string }) {
     draft: 'taslak', queued: 'sırada', running: 'çalışıyor', analyzing: 'analiz', completed: 'tamam', failed: 'hata',
   };
   return <span className={`inline-block shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.06em] ${map[status] ?? map.draft}`}>{labels[status] ?? status}</span>;
+}
+
+function RiskBadge({ band, score }: { band: Pair['risk_band']; score: number }) {
+  const map: Record<Pair['risk_band'], string> = {
+    low: 'bg-ink/10 text-ink/60 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/60',
+    medium: 'bg-brass/15 text-brass dark:bg-brass/20',
+    high: 'bg-ember/15 text-ember dark:bg-ember/20',
+  };
+  const labels: Record<Pair['risk_band'], string> = {
+    low: 'Düşük',
+    medium: 'Orta',
+    high: 'Yüksek',
+  };
+  return (
+    <span className={`inline-block shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.06em] ${map[band]}`}>
+      {labels[band]} %{Math.round(score * 100)}
+    </span>
+  );
 }
 
 function IconBtn({ onClick, title, children, disabled }: { onClick: () => void; title?: string; children: React.ReactNode; disabled?: boolean }) {

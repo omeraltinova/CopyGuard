@@ -34,9 +34,32 @@ Tarayicidan ac: **http://127.0.0.1:8000**
 
 ## Sistem Durumu
 
+## Semih Repo Ozellik Takibi
+
+- [x] Coklu format okuma: `.docx`, `.pdf`, `.pptx`, `.md`, `.txt`
+- [x] Kapak sayfasi / kaynakca / sayfa artifact / tireli satir sonu temizligi
+- [x] Corpus boilerplate temizligi
+- [x] Hibrit risk skoru ve LOW/MED/HIGH risk bandi
+- [x] Chunk/blok ortusme sinyali
+- [x] Topic clustering ve konu anahtar kelimeleri
+- [x] Gorsel raporlar: semantic heatmap, topic distribution, cluster plot, dendrogram
+- [x] Export/HTML raporlari
+- [x] Embedding disk cache optimizasyonu
+
+### Semih Repo ile Birebir Parity Icin Kalanlar
+
+- [x] PDF multi-column blocks-mode fallback.
+- [x] Lock/hidden dosya atlama: `~$*.docx` ve hidden dosyalar atlanir.
+- [x] Dokuman-duzeyi semantic cosine: `document_semantic_score` olarak kaydedilir.
+- [ ] Aday uretimi: semih-repo within-cluster + top-K neighbor adaylari skorlar; mevcut sistem MinHash/embedding/TF-IDF/bolum sinyali esigiyle aday uretir.
+- [x] Ayarlanabilir scoring/clustering: agirliklar, risk esikleri, `max_k`, `top_terms` UI/API settings uzerinden yonetilir.
+- [x] Rapor parity: pair scores, per-document summary, high-risk CSV ve highlighted pair HTML endpointleri.
+- [x] Gorsel parity: SVG yaninda PNG heatmap, topic distribution, PCA cluster plot ve hierarchical dendrogram endpointleri.
+
 | Bilesen | Katman | Durum | Aciklama |
 |---------|--------|-------|----------|
-| **Metin Cikarimi** | Core | Calisiyor | `.docx` (python-docx), `.pdf` (pymupdf) |
+| **Metin Cikarimi** | Core | Calisiyor | `.docx` (python-docx), `.pdf` (pymupdf), `.pptx` (python-pptx), `.md`, `.txt` |
+| **Metin Temizleme** | Core | Calisiyor | Kapak sayfasi, sayfa numaralari, hece bolunmeleri ve kaynakca temizligi |
 | **Turkce Normalizasyon** | Core | Calisiyor | Unicode NFC, I/i duzeltmesi, noktalama temizligi |
 | **Shingling** | Core | Calisiyor | k=5 kelimelik kayan pencere |
 | **MinHash** | Core | Calisiyor | datasketch, 128 permutasyon; esik 0.15 (dusuruldu) |
@@ -51,9 +74,15 @@ Tarayicidan ac: **http://127.0.0.1:8000**
 | **TF-IDF Cosine** | Pipeline | Calisiyor | sklearn TF-IDF (1-2 gram, sublinear); kismi kopya sinyali; pair_keys'e eklendi |
 | **Bolum N-gram** | Pipeline | Calisiyor | Bolum basligina gore ayrilmis metinlerde 5-gram Jaccard; pair_keys'e eklendi |
 | **Bolum Semantik** | Pipeline | Calisiyor | Her bolum icin ayri embedding + cosine; max_section_semantic/ngram/label DB'ye kaydediliyor |
+| **Blok/Chunk Ortuşme** | Pipeline | Calisiyor | Anlamsal chunk eslesmelerinden blok kapsami skoru uretiliyor |
+| **Risk Skoru** | Pipeline/UI | Calisiyor | Hibrit skor + dusuk/orta/yuksek risk bandi |
+| **Topic Clustering** | Pipeline/UI | Calisiyor | Belge embeddingleri ile konu kumesi + TF-IDF anahtar kelimeleri |
+| **Rapor Export** | API | Calisiyor | CSV ve standalone HTML raporu endpointleri |
+| **Gorsel Raporlar** | API/UI | Calisiyor | SVG semantic heatmap, topic distribution, cluster plot, dendrogram |
 | **Canli Status** | API | Calisiyor | `/api/assignments/{id}/events` SSE progress takibi |
 | **Web UI** | Frontend | Calisiyor | Oturum oturum run accordion, buyutmeli karsilastirma modali, koyu tema, responsive |
 | **Embedding Layer** | AI | Calisiyor | Yerel sentence-transformers, cumle embedding'i, cosine similarity |
+| **Embedding Cache** | AI | Calisiyor | Model+metin hash'i ile disk cache, tekrar analizlerde encode atlanir |
 | **LLM Judge** | AI | Calisiyor | OpenRouter (httpx); TF-IDF/bolum skoru da LLM tetikleyebilir |
 | **Eval / Benchmark** | Eval | Calisiyor | Ornek veri seti uzerinde precision/recall/F1 |
 | **OCR / Taranmis PDF** | - | **Kapsam disi** | Gelecek versiyon hedefi |
@@ -71,6 +100,8 @@ Pipeline, asagidaki sinyalleri hesaplar ve bunlarin birlesiminden `pair_keys` ku
 | **Bolum N-gram Jaccard** | Tek bolumun birebir kopyalanmasi | ≥ 0.25 |
 | **TF-IDF Cosine** | Kismi/teknik terim paylasimli kopyalar | ≥ 0.60 |
 | **Bolum Semantik** | Bolum bazinda anlam benzerligi | — (bilgi amacli) |
+| **Blok Ortuşme** | Kopyalanmis/paraphrase edilmis cumle bloklari | embedding eslesme kapsami |
+| **Hibrit Risk Skoru** | Sinyalleri tek LOW/MED/HIGH kararına indirger | <0.40 dusuk, 0.40-0.65 orta, ≥0.65 yuksek |
 | **LLM Hakem** | Kategori + aciklama (kelime_kopya/paraphrase/...) | tetik esikleri |
 
 ---
@@ -118,7 +149,7 @@ Proje koku altinda `ornek-odevler/` klasorunde 3 farkli senaryoyu kapsayan 9 ade
 
 ### 1. Core Engine — MinHash
 
-Yerel, API anahtari gerektirmeyen katman. `.docx`/`.pdf` cikarimi, Turkce normalizasyon, k=5 shingling, 128-permutasyonlu MinHash, LSH aday tespiti.
+Yerel, API anahtari gerektirmeyen katman. `.docx`/`.pdf`/`.pptx`/`.md`/`.txt` cikarimi, Turkce normalizasyon, k=5 shingling, 128-permutasyonlu MinHash, LSH aday tespiti.
 
 ### 2. Bolum Tespiti (`backend/core/sections.py`)
 
@@ -184,7 +215,7 @@ Yeni kolonlar (mevcut DB'ye migration ile eklenir):
 
 1. **Ders olustur:** Sol menude `+` butonu
 2. **Odev olustur:** Secili ders altinda `+` butonu
-3. **Dosya yukle:** `.docx` veya `.pdf`
+3. **Dosya yukle:** `.docx`, `.pdf`, `.pptx`, `.md` veya `.txt`
 4. **Analiz modu sec:** Hibrit hizli / Tam AI / Ikisini karsilastir
 5. **Analizi baslat:** En az 2 dosya sonrasi
 6. **Oturuma gore ciftleri gor:** Her analiz run'i kendi accordion basliginda acilip kapanir
@@ -221,6 +252,12 @@ Navbar disli: LLM model/API base/max token/temperature, embedding modeli, 6 esik
 | GET | `/api/assignments/{id}/runs` | Analiz run gecmisi |
 | GET | `/api/assignments/{id}/runs/compare` | Son Hibrit vs Tam AI karsilastirma |
 | GET | `/api/assignments/{id}/pairs` | Supheli cift listesi (`?run_id=`) |
+| GET | `/api/assignments/{id}/report.csv` | CSV rapor indir (`?run_id=` opsiyonel) |
+| GET | `/api/assignments/{id}/report.html` | Standalone HTML rapor (`?run_id=` opsiyonel) |
+| GET | `/api/assignments/{id}/visuals/semantic-heatmap.svg` | Semantik benzerlik heatmap SVG (`?run_id=` opsiyonel) |
+| GET | `/api/assignments/{id}/visuals/topic-distribution.svg` | Konu dagilimi SVG |
+| GET | `/api/assignments/{id}/visuals/cluster-plot.svg` | Topic cluster plot SVG |
+| GET | `/api/assignments/{id}/visuals/dendrogram.svg` | Topic dendrogram SVG |
 | GET | `/api/pairs/{id}` | Cift detayi + tam metin |
 | PATCH | `/api/pairs/{id}` | reviewed/flagged guncelle |
 | GET | `/api/settings` | Ayarlari oku |

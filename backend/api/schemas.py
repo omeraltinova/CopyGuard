@@ -38,3 +38,5 @@ class SettingsUpdate(BaseModel):
     llm: dict | None = None
     embedding: dict | None = None
     thresholds: dict | None = None
+    scoring: dict | None = None
+    clustering: dict | None = None

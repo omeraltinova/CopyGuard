@@ -4,7 +4,9 @@ import logging
 import time
 from dataclasses import dataclass
 from functools import lru_cache
+from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
 import re
 
 import numpy as np
@@ -63,15 +65,52 @@ class LocalEmbeddingModel:
     def encode(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.empty((0, 0), dtype=np.float32)
-        model = self._load_model()
         prepared = [_prepare_text(self.model_name, text) for text in texts]
-        vectors = model.encode(
-            prepared,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
-        return np.asarray(vectors, dtype=np.float32)
+        cached = self._read_cached_vectors(prepared)
+        missing = [index for index, vector in enumerate(cached) if vector is None]
+
+        if missing:
+            model = self._load_model()
+            vectors = model.encode(
+                [prepared[index] for index in missing],
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+            )
+            for index, vector in zip(missing, np.asarray(vectors, dtype=np.float32), strict=True):
+                cached[index] = vector
+                self._write_cached_vector(prepared[index], vector)
+
+        return np.asarray(cached, dtype=np.float32)
+
+    def _read_cached_vectors(self, prepared_texts: list[str]) -> list[np.ndarray | None]:
+        return [self._read_cached_vector(text) for text in prepared_texts]
+
+    def _read_cached_vector(self, prepared_text: str) -> np.ndarray | None:
+        path = self._cache_path(prepared_text)
+        if path is None or not path.exists():
+            return None
+        try:
+            return np.load(path, allow_pickle=False).astype(np.float32)
+        except Exception:
+            _log.warning("Embedding cache okunamadı, yeniden üretilecek: %s", path, exc_info=True)
+            return None
+
+    def _write_cached_vector(self, prepared_text: str, vector: np.ndarray) -> None:
+        path = self._cache_path(prepared_text)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, np.asarray(vector, dtype=np.float32), allow_pickle=False)
+        except Exception:
+            _log.warning("Embedding cache yazılamadı: %s", path, exc_info=True)
+
+    def _cache_path(self, prepared_text: str) -> Path | None:
+        if not self.cache_dir:
+            return None
+        digest = sha256(f"{self.model_name}\0{prepared_text}".encode("utf-8")).hexdigest()
+        return Path(self.cache_dir) / "embeddings" / f"{digest}.npy"
 
     def _load_model(self):
         if self._model is None:

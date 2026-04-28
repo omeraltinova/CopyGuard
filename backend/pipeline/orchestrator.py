@@ -22,7 +22,9 @@ from backend.ai.semantic_match import find_semantic_matches
 from backend.config import get_config, resolve_settings_effective
 from backend.core.matcher import find_matching_spans
 from backend.core.minhash import deserialize_minhash, find_candidate_pairs
+from backend.core.scoring import hybrid_similarity_score, risk_band, scoring_weights_from_settings
 from backend.core.sections import SECTION_ORDER
+from backend.core.topics import cluster_topics
 from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
 from backend.db.session import get_session_factory
 from backend.pipeline.events import publish_assignment_event
@@ -144,6 +146,10 @@ async def run_analysis(
             llm_trigger_embedding = float(thresholds.get("llm_trigger_embedding", 0.7))
             section_ngram_threshold = float(thresholds.get("section_ngram", 0.25))
             tfidf_threshold = float(thresholds.get("tfidf_cosine", 0.6))
+            scoring = effective.get("scoring", {})
+            scoring_weights = scoring_weights_from_settings(scoring)
+            risk_low_threshold = float(scoring.get("low_threshold", 0.4))
+            risk_high_threshold = float(scoring.get("high_threshold", 0.65))
             _log.info(
                 "Eşikler: minhash=%.2f emb=%.2f llm_mh=%.2f llm_emb=%.2f sec_ng=%.2f tfidf=%.2f",
                 minhash_threshold,
@@ -182,6 +188,7 @@ async def run_analysis(
                 )
 
             semantic_results = {}
+            document_semantic_scores: dict[tuple[str, str], float] = {}
             try:
                 t_embed = time.perf_counter()
                 semantic_results = await _compute_semantic_results(
@@ -201,6 +208,42 @@ async def run_analysis(
                 )
                 await session.rollback()
                 semantic_results = {}
+
+            try:
+                document_semantic_scores = await _compute_document_semantic_scores(
+                    submissions,
+                    effective["embedding"]["local_model"],
+                )
+                _log.info("Doküman-level semantic cosine hesaplandı: %d çift.", len(document_semantic_scores))
+            except Exception:
+                _log.warning("Doküman-level semantic hesaplama başarısız, sinyal atlandı.", exc_info=True)
+                document_semantic_scores = {}
+
+            try:
+                t_topic = time.perf_counter()
+                topic_assignments = await _compute_topic_assignments(
+                    submissions,
+                    effective["embedding"]["local_model"],
+                    max_k=int(effective.get("clustering", {}).get("max_k", 10)),
+                    top_terms=int(effective.get("clustering", {}).get("top_terms", 8)),
+                )
+                for submission in submissions:
+                    topic = topic_assignments.get(submission.id)
+                    if topic is None:
+                        submission.topic_cluster = None
+                        submission.topic_keywords = None
+                    else:
+                        submission.topic_cluster = topic.cluster
+                        submission.topic_keywords = json.dumps(topic.keywords, ensure_ascii=False)
+                await session.commit()
+                _log.info(
+                    "Topic clustering bitti (%.1f s), konu kümesi: %d.",
+                    time.perf_counter() - t_topic,
+                    len({topic.cluster for topic in topic_assignments.values()}),
+                )
+            except Exception:
+                _log.warning("Topic clustering başarısız, konu etiketi atlandı.", exc_info=True)
+                await session.rollback()
 
             # Section embeddings — batched, reuses already-loaded model (LRU cached)
             section_embs_by_sub: dict[str, dict[str, np.ndarray]] = {}
@@ -309,7 +352,9 @@ async def run_analysis(
 
                 minhash_score = minhash_scores.get(pair_key)
                 embedding_score = semantic_result.score if semantic_result is not None else None
+                document_semantic_score = document_semantic_scores.get(pair_key)
                 tfidf_score = tfidf_scores.get(pair_key)
+                chunk_overlap_score = semantic_result.coverage if semantic_result is not None else None
 
                 # Section-level scoring
                 secs_a = sections_by_sub.get(submission_a.id, {})
@@ -328,6 +373,17 @@ async def run_analysis(
                     max_section_label = sec_label or None
                     section_breakdown_json = json.dumps(sec_breakdown, ensure_ascii=False) if sec_breakdown else None
 
+                hybrid_score = hybrid_similarity_score(
+                    minhash_score=minhash_score,
+                    document_semantic_score=document_semantic_score,
+                    embedding_score=embedding_score,
+                    tfidf_score=tfidf_score,
+                    chunk_overlap_score=chunk_overlap_score,
+                    max_section_semantic=max_section_semantic,
+                    max_section_ngram=max_section_ngram,
+                    weights=scoring_weights,
+                )
+
                 pair = SimilarityPair(
                     id=str(uuid4()),
                     assignment_id=assignment_id,
@@ -336,12 +392,20 @@ async def run_analysis(
                     submission_b_id=submission_b.id,
                     minhash_score=minhash_score,
                     embedding_score=embedding_score,
+                    document_semantic_score=document_semantic_score,
                     tfidf_score=tfidf_score,
+                    chunk_overlap_score=chunk_overlap_score,
                     matched_spans=json.dumps(spans, ensure_ascii=False),
                     max_section_semantic=max_section_semantic or None,
                     max_section_ngram=max_section_ngram or None,
                     max_section_label=max_section_label,
                     section_breakdown=section_breakdown_json,
+                    hybrid_score=hybrid_score,
+                    risk_band=risk_band(
+                        hybrid_score,
+                        low_threshold=risk_low_threshold,
+                        high_threshold=risk_high_threshold,
+                    ),
                     reviewed=False,
                     flagged=(
                         (minhash_score or 0) >= minhash_threshold
@@ -733,6 +797,49 @@ async def _compute_semantic_results(
                 threshold=threshold,
             )
     return results
+
+
+async def _compute_topic_assignments(
+    submissions: list[Submission],
+    model_name: str,
+    *,
+    max_k: int = 10,
+    top_terms: int = 8,
+):
+    if not submissions:
+        return {}
+    model = get_local_embedding_model(model_name, str(get_config().models_dir))
+    texts = [submission.extracted_text or "" for submission in submissions]
+    vectors = await to_thread(model.encode, texts)
+    return await to_thread(
+        cluster_topics,
+        [submission.id for submission in submissions],
+        texts,
+        vectors,
+        max_k=max_k,
+        top_terms=top_terms,
+    )
+
+
+async def _compute_document_semantic_scores(
+    submissions: list[Submission],
+    model_name: str,
+) -> dict[tuple[str, str], float]:
+    if len(submissions) < 2:
+        return {}
+    model = get_local_embedding_model(model_name, str(get_config().models_dir))
+    texts = [submission.extracted_text or "" for submission in submissions]
+    vectors = await to_thread(model.encode, texts)
+    values = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(values, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    normalized = values / norms
+    matrix = np.matmul(normalized, normalized.T)
+    result: dict[tuple[str, str], float] = {}
+    for i, submission_a in enumerate(submissions):
+        for j, submission_b in enumerate(submissions[i + 1 :], start=i + 1):
+            result[_pair_key(submission_a.id, submission_b.id)] = round(float(matrix[i, j]), 4)
+    return result
 
 
 def _should_call_llm(

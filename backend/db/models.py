@@ -89,6 +89,8 @@ class Submission(Base):
     extracted_text: Mapped[str] = mapped_column(Text)
     minhash_signature: Mapped[bytes | None] = mapped_column(nullable=True)
     sections_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic_cluster: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    topic_keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     assignment: Mapped[Assignment] = relationship(back_populates="submissions")
@@ -131,7 +133,9 @@ class SimilarityPair(Base):
     submission_b_id: Mapped[str] = mapped_column(ForeignKey("submissions.id"))
     minhash_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     embedding_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    document_semantic_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     tfidf_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    chunk_overlap_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     llm_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
     llm_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     llm_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -140,6 +144,8 @@ class SimilarityPair(Base):
     max_section_ngram: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_section_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     section_breakdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hybrid_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    risk_band: Mapped[str | None] = mapped_column(String(16), nullable=True)
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)
 

@@ -39,7 +39,7 @@ async def update_settings(
     current_rows = (await session.scalars(select(Setting))).all()
     settings = serialize_settings(list(current_rows)) or deepcopy(DEFAULT_SETTINGS)
 
-    for key in ("llm", "embedding", "thresholds"):
+    for key in ("llm", "embedding", "thresholds", "scoring", "clustering"):
         value = getattr(payload, key)
         if value is not None:
             if key == "llm":

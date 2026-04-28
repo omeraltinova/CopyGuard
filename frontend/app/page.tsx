@@ -419,25 +419,77 @@ export default function Home() {
       </nav>
 
       {/* MAIN LAYOUT */}
-      <div className={`mx-auto grid max-w-[1800px] transition-[grid-template-columns] duration-200 ${sidebarCollapsed ? 'lg:grid-cols-[2.5rem_1fr]' : 'lg:grid-cols-[15rem_1fr]'}`}>
+      <div className={`mx-auto grid max-w-[1800px] transition-[grid-template-columns] duration-300 ease-in-out ${sidebarCollapsed ? 'lg:grid-cols-[3.25rem_1fr]' : 'lg:grid-cols-[15rem_1fr]'}`}>
         {/* SIDEBAR */}
         <aside className="flex flex-col border-b border-ink/10 bg-parchment/30 lg:sticky lg:top-[53px] lg:h-[calc(100vh-53px)] lg:border-b-0 lg:border-r dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
           {/* Sidebar toggle button (desktop) */}
           <button
-            className="hidden lg:flex items-center justify-center h-9 w-full border-b border-ink/10 text-ink/40 transition hover:bg-ink/5 hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/5 dark:hover:text-text-primary-dark"
+            className="hidden lg:flex items-center gap-2 h-10 w-full border-b border-ink/10 px-2.5 text-ink/60 transition-all hover:bg-ink/8 hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/8 dark:hover:text-text-primary-dark"
             onClick={() => setSidebarCollapsed(v => !v)}
             title={sidebarCollapsed ? 'Menüyü aç' : 'Menüyü küçült'}>
-            {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            {sidebarCollapsed ? (
+              <ChevronRight className="h-4 w-4 mx-auto" />
+            ) : (
+              <>
+                <ChevronLeft className="h-4 w-4 shrink-0" />
+                <span className="text-[11px] font-medium">Menüyü küçült</span>
+              </>
+            )}
           </button>
 
           {/* Mobile toggle bar */}
           <button
-            className="lg:hidden flex items-center gap-2 border-b border-ink/10 px-3 py-2 text-xs text-ink/50 transition hover:bg-ink/5 dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/5"
+            className="lg:hidden flex items-center gap-2 border-b border-ink/10 px-3 py-2.5 text-xs text-ink/60 transition hover:bg-ink/5 dark:border-text-primary-dark/10 dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark/5"
             onClick={() => setSidebarCollapsed(v => !v)}>
             {sidebarCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5 rotate-90" />}
-            {sidebarCollapsed ? 'Menüyü göster' : 'Menüyü gizle'}
+            <span className="font-medium">{sidebarCollapsed ? 'Menüyü göster' : 'Menüyü gizle'}</span>
           </button>
 
+          {/* Collapsed sidebar: mini course/assignment icons */}
+          {sidebarCollapsed && (
+            <div className="hidden lg:flex flex-col items-center gap-1.5 py-3 px-1.5 overflow-y-auto flex-1">
+              {/* Collapsed: courses */}
+              {courses.map(course => (
+                <button
+                  key={course.id}
+                  className={`group relative flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold transition ${selectedCourseId === course.id ? 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark' : 'text-ink/50 hover:bg-ink/10 hover:text-ink dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark'}`}
+                  onClick={() => { setSidebarCollapsed(false); void selectCourse(course.id); }}
+                  title={course.name}>
+                  {course.name.charAt(0).toUpperCase()}
+                  {course.assignment_count > 0 && (
+                    <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-moss text-[8px] font-bold text-paper dark:bg-moss/80">{course.assignment_count}</span>
+                  )}
+                </button>
+              ))}
+              {/* Collapsed: selected course assignments */}
+              {selectedCourse && (selectedCourse.assignments ?? []).length > 0 && (
+                <>
+                  <div className="my-1 h-px w-5 bg-ink/15 dark:bg-text-primary-dark/15" />
+                  {(selectedCourse.assignments ?? []).map(item => (
+                    <button
+                      key={item.id}
+                      className={`relative flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold transition ${selectedAssignmentId === item.id ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'text-ink/40 hover:bg-ink/10 hover:text-ink dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark'}`}
+                      onClick={() => { setSidebarCollapsed(false); setSaId(item.id); }}
+                      title={item.title}>
+                      {item.title.charAt(0).toUpperCase()}
+                      <StatusBadge status={item.status} />
+                    </button>
+                  ))}
+                </>
+              )}
+              {/* Collapsed: new course/assignment buttons */}
+              <div className="mt-auto flex flex-col gap-1.5 pt-2">
+                <button
+                  className="flex h-7 w-7 items-center justify-center rounded-md border border-dashed border-ink/25 text-ink/40 transition hover:border-ink/50 hover:text-ink dark:border-text-primary-dark/25 dark:text-text-primary-dark/40 dark:hover:border-text-primary-dark/50 dark:hover:text-text-primary-dark"
+                  onClick={() => setSidebarCollapsed(false)}
+                  title="Yeni ders ekle">
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Expanded sidebar content */}
           <div className={`flex-1 overflow-y-auto p-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
             {/* courses */}
             <div className="mb-5">

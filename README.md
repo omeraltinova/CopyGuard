@@ -4,24 +4,31 @@ Turkce ogrenci odevleri icin gelistirilmis, **local-first** calisan kopya/intiha
 
 ## Hizli Baslangic
 
-```powershell
+```bash
 # 1. Bagimliliklari yukle
-uv sync
-npm --prefix frontend install
+make install
 
-# 2. Frontend'i build et
-npm --prefix frontend run build
-
-# 3. LLM (ve istege bagli model adlari) icin .env
-Copy-Item .env.example .env
+# 2. LLM (ve istege bagli model adlari) icin .env
+cp .env.example .env
 # KOPYA_TESPIT_OPENROUTER_API_KEY, istege bagli KOPYA_TESPIT_LLM_MODEL, KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL
 # (detay: .env.example)
 
-# 4. Calistir
-uv run python -m backend.main
+# 3. Frontend build + backend baslat (tek komut)
+make start-all
 ```
 
 Tarayicidan ac: **http://127.0.0.1:8000**
+
+### Komutlar
+
+| Komut | Aciklama |
+|-------|----------|
+| `make install` | Bagimliliklari yukle (uv + npm) |
+| `make build` | Frontend build et |
+| `make start` | Backend baslat |
+| `make start-all` | Frontend build + backend (tek komut) |
+| `make dev` | Gelistirme modu: frontend:3000 + backend:8000 |
+| `make help` | Tum komutlari goster |
 
 ---
 
@@ -225,7 +232,7 @@ Navbar disli: LLM model/API base/max token/temperature, embedding modeli, 6 esik
 
 ## Gelistirme
 
-```powershell
+```bash
 # Test
 uv run pytest
 
@@ -233,11 +240,10 @@ uv run pytest
 uv run ruff check backend tests
 
 # Frontend build
-npm --prefix frontend run build
+make build
 
-# Frontend hot-reload (gelistirme modu)
-npm --prefix frontend run dev        # port 3000
-uv run python -m backend.main --dev  # port 8000
+# Gelistirme modu (hot-reload)
+make dev
 ```
 
 ## Eval / Benchmark

@@ -9,6 +9,7 @@ from backend.api.reports import (
     semantic_heatmap_png,
     topic_distribution_png,
     topic_distribution_svg,
+    visual_table_report,
 )
 
 
@@ -126,3 +127,37 @@ def test_png_visual_reports_return_png_bytes() -> None:
         dendrogram_png(submissions, pairs),
     ):
         assert content.startswith(b"\x89PNG")
+
+
+def test_large_visuals_are_limited_and_table_html_is_paginated() -> None:
+    submissions = [
+        {
+            "id": str(index),
+            "student_name": f"Öğrenci {index}",
+            "filename": f"odev-{index}.txt",
+            "topic_cluster": index % 4,
+            "topic_keywords": ["yapay", "zeka"],
+        }
+        for index in range(100)
+    ]
+    pairs = [
+        {
+            "submission_a_id": str(index),
+            "submission_b_id": str(index + 1),
+            "submission_a_name": f"Öğrenci {index}",
+            "submission_b_name": f"Öğrenci {index + 1}",
+            "hybrid_score": 0.75,
+            "document_semantic_score": 0.7,
+            "risk_band": "high",
+        }
+        for index in range(99)
+    ]
+
+    svg = semantic_heatmap_svg(submissions, pairs)
+    html = visual_table_report({"title": "Ödev"}, submissions, pairs, "semantic-heatmap")
+
+    assert "80/100 belge" in svg
+    assert 'id="visual-table-data"' in html
+    assert 'id="visual-page-size"' in html
+    assert "replaceChildren" in html
+    assert '"cells":["Yüksek"' in html

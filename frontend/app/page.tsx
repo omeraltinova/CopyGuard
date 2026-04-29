@@ -997,7 +997,9 @@ export default function Home() {
 
               {/* Pairs — run accordion */}
               <Panel title="Şüpheli çiftler">
-                {runs.length === 0 && pairs.length === 0 ? (
+                {!assignment && selectedCourse ? (
+                  <CourseSuspicionOverview course={selectedCourse} onOpenAssignment={setSaId} />
+                ) : runs.length === 0 && pairs.length === 0 ? (
                   <EmptyState text="Analiz tamamlanınca her oturum kendi bölümünde listelenir." />
                 ) : (
                   <div className="space-y-2">
@@ -1083,6 +1085,60 @@ export default function Home() {
   );
 }
 
+function CourseSuspicionOverview({
+  course,
+  onOpenAssignment,
+}: {
+  course: Course;
+  onOpenAssignment: (assignmentId: string) => void;
+}) {
+  const assignments = course.assignments ?? [];
+  const totalPairs = assignments.reduce((sum, item) => sum + item.pair_count, 0);
+  const completed = assignments.filter(item => item.status === 'completed').length;
+  const withPairs = [...assignments]
+    .filter(item => item.pair_count > 0 || item.status === 'completed')
+    .sort((left, right) => right.pair_count - left.pair_count || right.submission_count - left.submission_count);
+
+  if (assignments.length === 0) {
+    return <EmptyState text="Bu derste henüz ödev yok." />;
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-3">
+        <Metric label="Analizli ödev" value={`${completed}/${assignments.length}`} />
+        <Metric label="Toplam çift" value={String(totalPairs)} />
+        <Metric label="Dosya" value={String(assignments.reduce((sum, item) => sum + item.submission_count, 0))} />
+      </div>
+
+      {withPairs.length === 0 ? (
+        <EmptyState text="Bu derste kayıtlı analiz sonucu yok." />
+      ) : (
+        <div className="space-y-1.5">
+          {withPairs.slice(0, 6).map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className="flex w-full items-center justify-between gap-3 rounded border border-ink/10 bg-parchment/30 px-3 py-2.5 text-left transition hover:border-ink/25 hover:bg-paper dark:border-text-primary-dark/10 dark:bg-panel-dark/30 dark:hover:border-text-primary-dark/25 dark:hover:bg-surface-dark"
+              onClick={() => onOpenAssignment(item.id)}
+            >
+              <div className="min-w-0">
+                <strong className="block truncate text-sm">{item.title}</strong>
+                <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+                  <span>{item.submission_count} dosya</span>
+                  <span>{item.pair_count} çift</span>
+                  <StatusBadge status={item.status} />
+                </p>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink/30 dark:text-text-primary-dark/30" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ReportCenter({
   assignmentId,
   runs,
@@ -1132,10 +1188,10 @@ function ReportCenter({
       </div>
 
       <div className="mt-3 overflow-hidden rounded border border-ink/10 bg-paper/55 dark:border-text-primary-dark/10 dark:bg-surface-dark/45">
-        <VisualExportRow title="Semantic heatmap" desc="Benzerlik matrisi" svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
-        <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" svg={`${visualBase}/topic-distribution.svg${runQuery}`} png={`${visualBase}/topic-distribution.png${runQuery}`} />
-        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" svg={`${visualBase}/cluster-plot.svg${runQuery}`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
-        <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" svg={`${visualBase}/dendrogram.svg${runQuery}`} png={`${visualBase}/dendrogram.png${runQuery}`} />
+        <VisualExportRow title="Semantic heatmap" desc="Benzerlik matrisi" table={`${visualBase}/semantic-heatmap.table.html${runQuery}`} svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
+        <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" table={`${visualBase}/topic-distribution.table.html${runQuery}`} svg={`${visualBase}/topic-distribution.svg${runQuery}`} png={`${visualBase}/topic-distribution.png${runQuery}`} />
+        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" table={`${visualBase}/cluster-plot.table.html${runQuery}`} svg={`${visualBase}/cluster-plot.svg${runQuery}`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
+        <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" table={`${visualBase}/dendrogram.table.html${runQuery}`} svg={`${visualBase}/dendrogram.svg${runQuery}`} png={`${visualBase}/dendrogram.png${runQuery}`} />
       </div>
     </section>
   );
@@ -1155,15 +1211,16 @@ function ReportAction({ href, label, desc, external = false }: { href: string; l
   );
 }
 
-function VisualExportRow({ title, desc, svg, png }: { title: string; desc: string; svg: string; png: string }) {
+function VisualExportRow({ title, desc, table, svg, png }: { title: string; desc: string; table: string; svg: string; png: string }) {
   return (
     <div className="flex flex-col gap-2 border-b border-ink/10 px-3 py-2.5 last:border-0 dark:border-text-primary-dark/10 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <p className="text-xs font-bold">{title}</p>
         <p className="mt-0.5 text-[10px] text-ink/45 dark:text-text-primary-dark/45">{desc}</p>
       </div>
-      <div className="grid w-full grid-cols-2 overflow-hidden rounded border border-ink/15 sm:w-36 dark:border-text-primary-dark/15">
-        <a className="px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={svg} target="_blank" rel="noreferrer">SVG</a>
+      <div className="grid w-full grid-cols-3 overflow-hidden rounded border border-ink/15 sm:w-52 dark:border-text-primary-dark/15">
+        <a className="px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={table} target="_blank" rel="noreferrer">TABLO</a>
+        <a className="border-l border-ink/15 px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={svg} target="_blank" rel="noreferrer">SVG</a>
         <a className="border-l border-ink/15 px-3 py-1.5 text-center text-[11px] font-bold transition hover:bg-ink hover:text-paper dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" href={png} target="_blank" rel="noreferrer">PNG</a>
       </div>
     </div>

@@ -48,6 +48,7 @@ from backend.api.reports import (
     semantic_heatmap_svg,
     topic_distribution_png,
     topic_distribution_svg,
+    visual_table_report,
 )
 from backend.config import get_config
 from backend.core.extraction import SUPPORTED_EXTENSIONS, extract_text, should_skip_file
@@ -774,6 +775,33 @@ async def assignment_dendrogram_png(
         [serialize_pair(pair) for pair in pairs],
     )
     return Response(png, media_type="image/png")
+
+
+@router.get("/{assignment_id}/visuals/{visual_kind}.table.html", response_class=HTMLResponse)
+async def assignment_visual_table(
+    assignment_id: str,
+    visual_kind: str,
+    run_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    if visual_kind not in {
+        "semantic-heatmap",
+        "topic-distribution",
+        "cluster-plot",
+        "dendrogram",
+    }:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Rapor tablosu bulunamadı.", "code": "table_not_found"},
+        )
+    assignment, pairs = await _assignment_report_data(session, assignment_id, run_id)
+    html = visual_table_report(
+        serialize_assignment(assignment, submission_count=len(assignment.submissions)),
+        [serialize_submission(submission) for submission in assignment.submissions],
+        [serialize_pair(pair) for pair in pairs],
+        visual_kind,
+    )
+    return HTMLResponse(html)
 
 
 def _assignment_status_payload(assignment: Assignment) -> dict:

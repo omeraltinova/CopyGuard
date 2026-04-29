@@ -6,6 +6,8 @@ from html import escape
 from io import BytesIO, StringIO
 from typing import Any
 
+VISUAL_SUBMISSION_LIMIT = 80
+
 
 def pairs_csv(pairs: list[dict[str, Any]]) -> str:
     output = StringIO()
@@ -153,6 +155,93 @@ def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -
 </html>"""
 
 
+def visual_table_report(
+    assignment: dict[str, Any],
+    submissions: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+    visual_kind: str,
+) -> str:
+    title_map = {
+        "semantic-heatmap": "Semantic heatmap tablosu",
+        "topic-distribution": "Konu dağılımı tablosu",
+        "cluster-plot": "Cluster plot tablosu",
+        "dendrogram": "Dendrogram tablosu",
+    }
+    title = title_map.get(visual_kind, "Rapor tablosu")
+    assignment_title = escape(str(assignment.get("title") or "Ödev Raporu"))
+    columns, rows = _visual_table_rows(submissions, pairs, visual_kind)
+    header = "".join(
+        f'<th><button type="button" class="sort-btn" data-table-sort="{index}">{escape(column)} '
+        f'<span class="sort-indicator" data-table-sort-indicator="{index}">↕</span></button></th>'
+        for index, column in enumerate(columns)
+    )
+    data = _json_for_html(rows)
+    script = _visual_table_script()
+    return f"""<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{escape(title)} - {assignment_title}</title>
+  <style>
+    body {{ font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 32px; color: #1d1b16; background: #f4efe4; }}
+    h1 {{ margin: 0 0 6px; }}
+    .meta {{ color: rgba(29,27,22,.62); margin-bottom: 22px; }}
+    .toolbar {{ display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 0 0 16px; padding: 12px; border: 1px solid rgba(29,27,22,.12); background: rgba(255,255,255,.28); border-radius: 10px; }}
+    .control {{ display: grid; gap: 4px; min-width: min(320px, 100%); }}
+    .control span {{ color: rgba(29,27,22,.58); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
+    input, select {{ min-height: 36px; border: 1px solid rgba(29,27,22,.18); border-radius: 8px; background: rgba(255,255,255,.55); color: #1d1b16; padding: 7px 10px; font: inherit; }}
+    input:focus, select:focus, button:focus-visible {{ outline: 2px solid rgba(86,98,70,.38); outline-offset: 2px; }}
+    .count {{ margin-left: auto; color: rgba(29,27,22,.58); font-size: 12px; }}
+    .table-wrap {{ overflow-x: auto; border: 1px solid rgba(29,27,22,.12); border-radius: 10px; background: rgba(255,255,255,.28); }}
+    table {{ width: 100%; min-width: 760px; border-collapse: collapse; }}
+    th, td {{ border-bottom: 1px solid rgba(29,27,22,.12); padding: 10px; text-align: left; vertical-align: top; }}
+    tr:last-child td {{ border-bottom: 0; }}
+    th {{ white-space: nowrap; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #566246; }}
+    .sort-btn {{ display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-weight: 800; letter-spacing: inherit; padding: 0; text-transform: inherit; }}
+    .sort-indicator {{ min-width: 1em; color: rgba(86,98,70,.55); }}
+    .pager {{ display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; color: rgba(29,27,22,.64); font-size: 12px; }}
+    .pager button {{ min-height: 34px; border: 1px solid rgba(29,27,22,.16); border-radius: 8px; background: rgba(255,255,255,.42); color: #1d1b16; cursor: pointer; padding: 6px 11px; }}
+    .pager button:disabled {{ cursor: default; opacity: .38; }}
+    .pager .page-size {{ display: inline-flex; align-items: center; gap: 6px; }}
+  </style>
+</head>
+<body>
+  <h1>{escape(title)}</h1>
+  <div class="meta">{assignment_title} · Toplam satır: {len(rows)}</div>
+  <div class="toolbar" aria-label="Tablo filtreleri">
+    <label class="control">
+      <span>Tabloda ara</span>
+      <input id="visual-table-search" type="search" placeholder="Öğrenci, dosya, konu veya skor" autocomplete="off" />
+    </label>
+    <span id="visual-table-count" class="count"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>{header}</tr></thead>
+      <tbody id="visual-table-body"><tr><td colspan="{len(columns)}">Tablo yükleniyor.</td></tr></tbody>
+    </table>
+  </div>
+  <div class="pager" aria-label="Tablo sayfalama">
+    <button id="visual-prev-page" type="button">Önceki</button>
+    <span id="visual-page-info"></span>
+    <button id="visual-next-page" type="button">Sonraki</button>
+    <label class="page-size">
+      Satır
+      <select id="visual-page-size">
+        <option value="100">100</option>
+        <option value="250" selected>250</option>
+        <option value="500">500</option>
+        <option value="1000">1000</option>
+      </select>
+    </label>
+  </div>
+  <script type="application/json" id="visual-table-data">{data}</script>
+  {script}
+</body>
+</html>"""
+
+
 def pair_html_report(pair: dict[str, Any], text_a: str, text_b: str) -> str:
     title = f"{pair.get('submission_a_name') or 'A'} ↔ {pair.get('submission_b_name') or 'B'}"
     return f"""<!doctype html>
@@ -220,11 +309,11 @@ def _report_row_payload(pair: dict[str, Any]) -> dict[str, Any]:
 
 
 def _report_rows_json(pairs: list[dict[str, Any]]) -> str:
-    raw = json.dumps(
-        [_report_row_payload(pair) for pair in pairs],
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    return _json_for_html([_report_row_payload(pair) for pair in pairs])
+
+
+def _json_for_html(value: Any) -> str:
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return raw.translate(str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}))
 
 
@@ -262,9 +351,9 @@ const records = JSON.parse(dataElement?.textContent || '[]').map((record, index)
   reviewed: Boolean(record.reviewed),
 }));
 const sortCache = new Map();
-let orderedRecords = [];
+let orderedRecords = records;
 let filteredRecords = [];
-let sortState = { key: 'score', dir: 'desc' };
+let sortState = { key: '', dir: 'desc' };
 let currentPage = 1;
 let pageSize = Number(pageSizeSelect?.value || 250);
 let filterFrame = 0;
@@ -414,8 +503,238 @@ pageSizeSelect?.addEventListener('change', () => {
   renderPage();
 });
 
-sortRows();
 applyReportControls();
+</script>"""
+
+
+def _visual_table_rows(
+    submissions: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+    visual_kind: str,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    if visual_kind == "semantic-heatmap":
+        columns = ["Risk", "Çift", "Hibrit", "Doküman", "Embedding", "MinHash", "TF-IDF", "Durum"]
+        rows = []
+        for pair in pairs:
+            band = str(pair.get("risk_band") or "low")
+            pair_label = (
+                f"{pair.get('submission_a_name') or 'A'} ↔ {pair.get('submission_b_name') or 'B'}"
+            )
+            status = _pair_status(pair)
+            rows.append(
+                {
+                    "cells": [
+                        _risk_label(band),
+                        pair_label,
+                        _pct(pair.get("hybrid_score")),
+                        _pct(pair.get("document_semantic_score")),
+                        _pct(pair.get("embedding_score")),
+                        _pct(pair.get("minhash_score")),
+                        _pct(pair.get("tfidf_score")),
+                        status,
+                    ],
+                    "sort": [
+                        {"low": 1, "medium": 2, "high": 3}.get(band, 0),
+                        pair_label,
+                        _numeric_value(pair.get("hybrid_score")),
+                        _numeric_value(pair.get("document_semantic_score")),
+                        _numeric_value(pair.get("embedding_score")),
+                        _numeric_value(pair.get("minhash_score")),
+                        _numeric_value(pair.get("tfidf_score")),
+                        status,
+                    ],
+                }
+            )
+        return columns, rows
+
+    if visual_kind == "topic-distribution":
+        columns = ["Konu", "Belge", "Anahtar kelimeler"]
+        cluster_rows = _topic_distribution_rows(submissions)
+        return columns, cluster_rows
+
+    columns = ["Konu", "Öğrenci", "Dosya", "Anahtar kelimeler", "En yakın komşular"]
+    rows = []
+    for submission in submissions:
+        cluster = submission.get("topic_cluster")
+        cluster_label = f"Konu {cluster + 1}" if isinstance(cluster, int) else "-"
+        student = str(submission.get("student_name") or "-")
+        filename = str(submission.get("filename") or "-")
+        keywords = ", ".join(submission.get("topic_keywords") or [])
+        neighbors = "; ".join(_top_neighbors(student, pairs, limit=3))
+        rows.append(
+            {
+                "cells": [cluster_label, student, filename, keywords or "-", neighbors or "-"],
+                "sort": [
+                    cluster if isinstance(cluster, int) else 999999,
+                    student,
+                    filename,
+                    keywords,
+                    neighbors,
+                ],
+            }
+        )
+    return columns, rows
+
+
+def _topic_distribution_rows(submissions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: dict[int, int] = {}
+    keywords: dict[int, list[str]] = {}
+    for submission in submissions:
+        cluster = submission.get("topic_cluster")
+        if not isinstance(cluster, int):
+            continue
+        counts[cluster] = counts.get(cluster, 0) + 1
+        if cluster not in keywords:
+            raw_keywords = submission.get("topic_keywords")
+            keywords[cluster] = raw_keywords if isinstance(raw_keywords, list) else []
+    return [
+        {
+            "cells": [
+                f"Konu {cluster + 1}",
+                str(counts[cluster]),
+                ", ".join(keywords.get(cluster, [])[:8]) or "-",
+            ],
+            "sort": [cluster, counts[cluster], ", ".join(keywords.get(cluster, [])[:8])],
+        }
+        for cluster in sorted(counts)
+    ]
+
+
+def _visual_table_script() -> str:
+    return """<script type="module">
+const tbody = document.getElementById('visual-table-body');
+const dataElement = document.getElementById('visual-table-data');
+const searchInput = document.getElementById('visual-table-search');
+const visibleCount = document.getElementById('visual-table-count');
+const pageInfo = document.getElementById('visual-page-info');
+const prevPage = document.getElementById('visual-prev-page');
+const nextPage = document.getElementById('visual-next-page');
+const pageSizeSelect = document.getElementById('visual-page-size');
+const collator = new Intl.Collator('tr-TR', { numeric: true, sensitivity: 'base' });
+const records = JSON.parse(dataElement?.textContent || '[]').map((row, index) => {
+  const cells = Array.isArray(row.cells) ? row.cells.map(value => String(value ?? '-')) : [];
+  const sort = Array.isArray(row.sort) ? row.sort : cells;
+  return {
+    index,
+    cells,
+    sort,
+    search: cells.join(' ').toLocaleLowerCase('tr-TR'),
+  };
+});
+let sortState = { index: -1, dir: 'asc' };
+let sortedRecords = records;
+let filteredRecords = records.slice();
+let currentPage = 1;
+let pageSize = Number(pageSizeSelect?.value || 250);
+let filterFrame = 0;
+
+function sortValue(record) {
+  return record.sort[sortState.index] ?? record.cells[sortState.index] ?? '';
+}
+
+function compareRecords(left, right) {
+  const a = sortValue(left);
+  const b = sortValue(right);
+  if (typeof a === 'number' && typeof b === 'number') {
+    const result = a - b || left.index - right.index;
+    return sortState.dir === 'asc' ? result : -result;
+  }
+  const result = collator.compare(String(a), String(b)) || left.index - right.index;
+  return sortState.dir === 'asc' ? result : -result;
+}
+
+function createCell(value) {
+  const cell = document.createElement('td');
+  cell.textContent = value;
+  return cell;
+}
+
+function renderPage() {
+  const total = filteredRecords.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  currentPage = Math.min(Math.max(1, currentPage), pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const end = Math.min(start + pageSize, total);
+  const fragment = document.createDocumentFragment();
+
+  if (!total) {
+    const row = document.createElement('tr');
+    const cell = createCell('Gösterilecek satır yok.');
+    cell.colSpan = document.querySelectorAll('[data-table-sort]').length || 1;
+    row.appendChild(cell);
+    fragment.appendChild(row);
+  } else {
+    for (let index = start; index < end; index += 1) {
+      const row = document.createElement('tr');
+      filteredRecords[index].cells.forEach(value => row.appendChild(createCell(value)));
+      fragment.appendChild(row);
+    }
+  }
+
+  tbody?.replaceChildren(fragment);
+  if (visibleCount) {
+    visibleCount.textContent = total
+      ? `Gösterilen: ${start + 1}-${end}/${total} · Toplam ${records.length}`
+      : `Gösterilen: 0/${records.length}`;
+  }
+  if (pageInfo) pageInfo.textContent = `${currentPage}/${pageCount}`;
+  if (prevPage) prevPage.disabled = currentPage <= 1;
+  if (nextPage) nextPage.disabled = currentPage >= pageCount;
+}
+
+function updateSortIndicators() {
+  document.querySelectorAll('[data-table-sort-indicator]').forEach(indicator => {
+    indicator.textContent = Number(indicator.dataset.tableSortIndicator) === sortState.index
+      ? (sortState.dir === 'asc' ? '↑' : '↓')
+      : '↕';
+  });
+}
+
+function applyFilter(resetPage = true) {
+  if (resetPage) currentPage = 1;
+  const query = (searchInput?.value || '').trim().toLocaleLowerCase('tr-TR');
+  filteredRecords = query
+    ? sortedRecords.filter(record => record.search.includes(query))
+    : sortedRecords;
+  renderPage();
+  updateSortIndicators();
+}
+
+function scheduleFilter() {
+  if (filterFrame) cancelAnimationFrame(filterFrame);
+  filterFrame = requestAnimationFrame(() => {
+    filterFrame = 0;
+    applyFilter();
+  });
+}
+
+document.querySelectorAll('[data-table-sort]').forEach(button => {
+  button.addEventListener('click', () => {
+    const index = Number(button.dataset.tableSort || 0);
+    sortState = sortState.index === index
+      ? { index, dir: sortState.dir === 'asc' ? 'desc' : 'asc' }
+      : { index, dir: 'asc' };
+    sortedRecords = records.slice().sort(compareRecords);
+    applyFilter();
+  });
+});
+
+searchInput?.addEventListener('input', scheduleFilter);
+prevPage?.addEventListener('click', () => {
+  currentPage -= 1;
+  renderPage();
+});
+nextPage?.addEventListener('click', () => {
+  currentPage += 1;
+  renderPage();
+});
+pageSizeSelect?.addEventListener('change', () => {
+  pageSize = Number(pageSizeSelect.value || 250);
+  currentPage = 1;
+  renderPage();
+});
+
+applyFilter();
 </script>"""
 
 
@@ -430,6 +749,15 @@ def _top_neighbors(student_name: str, pairs: list[dict[str, Any]], limit: int = 
         neighbors.append((float(pair.get("hybrid_score") or 0.0), other))
     neighbors.sort(reverse=True)
     return [f"{name} ({_pct(score)})" for score, name in neighbors[:limit]]
+
+
+def _pair_status(pair: dict[str, Any]) -> str:
+    status = []
+    if pair.get("flagged"):
+        status.append("Flagli")
+    if pair.get("reviewed"):
+        status.append("İncelendi")
+    return ", ".join(status) or "-"
 
 
 def _highlight_text(text: str, spans: list[dict[str, Any]], side: str) -> str:
@@ -468,6 +796,8 @@ def _risk_label(band: str) -> str:
 
 
 def semantic_heatmap_svg(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]) -> str:
+    total_submissions = len(submissions)
+    submissions, pairs = _limit_visual_dataset(submissions, pairs)
     size = max(1, len(submissions))
     names = [
         str(sub.get("student_name") or sub.get("filename") or index + 1)
@@ -519,7 +849,8 @@ def semantic_heatmap_svg(submissions: list[dict[str, Any]], pairs: list[dict[str
                 f'<text x="{x + cell / 2:.1f}" y="{y0 + cell / 2 + 4:.1f}" text-anchor="middle" font-size="9" fill="#1d1b16">{round(value * 100)}</text>'
             )
 
-    return _svg(width, height, "Semantic Heatmap", "".join(labels + cells))
+    note = _visual_limit_svg_note(width, height, total_submissions, len(submissions))
+    return _svg(width, height, "Semantic Heatmap", "".join(labels + cells) + note)
 
 
 def topic_distribution_svg(submissions: list[dict[str, Any]]) -> str:
@@ -565,6 +896,8 @@ def topic_distribution_svg(submissions: list[dict[str, Any]]) -> str:
 
 
 def cluster_plot_svg(submissions: list[dict[str, Any]]) -> str:
+    total_submissions = len(submissions)
+    submissions = _limit_visual_submissions(submissions)
     grouped = _group_submissions_by_cluster(submissions)
     if not grouped:
         return _svg(520, 150, "Cluster Plot", _center_text(520, 82, "Konu kümesi henüz yok."))
@@ -589,10 +922,13 @@ def cluster_plot_svg(submissions: list[dict[str, Any]]) -> str:
             parts.append(
                 f'<text x="{x + 42}" y="{y + 4}" font-size="11" fill="#1d1b16">{escape(label)}</text>'
             )
+    parts.append(_visual_limit_svg_note(width, height, total_submissions, len(submissions)))
     return _svg(width, height, "Cluster Plot", "".join(parts))
 
 
 def dendrogram_svg(submissions: list[dict[str, Any]]) -> str:
+    total_submissions = len(submissions)
+    submissions = _limit_visual_submissions(submissions)
     grouped = _group_submissions_by_cluster(submissions)
     if not grouped:
         return _svg(520, 150, "Dendrogram", _center_text(520, 82, "Konu kümesi henüz yok."))
@@ -641,16 +977,19 @@ def dendrogram_svg(submissions: list[dict[str, Any]]) -> str:
         parts.append(
             f'<circle cx="{root_x}" cy="{sum(cluster_midpoints) / len(cluster_midpoints):.1f}" r="5" fill="#1d1b16" />'
         )
+    parts.append(_visual_limit_svg_note(width, height, total_submissions, len(submissions)))
     return _svg(width, height, "Dendrogram", "".join(parts))
 
 
 def semantic_heatmap_png(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]) -> bytes:
+    total_submissions = len(submissions)
+    submissions, pairs = _limit_visual_dataset(submissions, pairs)
     matrix, labels = _similarity_matrix(submissions, pairs)
     fig, ax = _plt().subplots(figsize=(max(7, len(labels) * 0.65), max(5, len(labels) * 0.55)))
     im = ax.imshow(matrix, cmap="YlOrBr", vmin=0, vmax=1)
     ax.set_xticks(range(len(labels)), labels=labels, rotation=45, ha="right")
     ax.set_yticks(range(len(labels)), labels=labels)
-    ax.set_title("Semantic Heatmap")
+    ax.set_title(_visual_title("Semantic Heatmap", total_submissions, len(submissions)))
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     return _figure_png(fig)
 
@@ -667,6 +1006,8 @@ def topic_distribution_png(submissions: list[dict[str, Any]]) -> bytes:
 
 
 def cluster_plot_png(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]) -> bytes:
+    total_submissions = len(submissions)
+    submissions, pairs = _limit_visual_dataset(submissions, pairs)
     matrix, labels = _similarity_matrix(submissions, pairs)
     if len(labels) >= 2:
         from sklearn.decomposition import PCA
@@ -684,13 +1025,15 @@ def cluster_plot_png(submissions: list[dict[str, Any]], pairs: list[dict[str, An
     )
     for (x, y), label in zip(coords, labels, strict=False):
         ax.annotate(label, (x, y), xytext=(5, 5), textcoords="offset points", fontsize=8)
-    ax.set_title("Cluster Plot")
+    ax.set_title(_visual_title("Cluster Plot", total_submissions, len(submissions)))
     if len(set(clusters)) > 1:
         fig.colorbar(scatter, ax=ax, fraction=0.046, pad=0.04)
     return _figure_png(fig)
 
 
 def dendrogram_png(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]) -> bytes:
+    total_submissions = len(submissions)
+    submissions, pairs = _limit_visual_dataset(submissions, pairs)
     matrix, labels = _similarity_matrix(submissions, pairs)
     fig, ax = _plt().subplots(figsize=(max(7, len(labels) * 0.6), 5))
     if len(labels) >= 2:
@@ -703,8 +1046,76 @@ def dendrogram_png(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]
         dendrogram(linkage(condensed, method="average"), labels=labels, ax=ax, leaf_rotation=45)
     else:
         ax.text(0.5, 0.5, "Dendrogram için en az 2 belge gerekir.", ha="center", va="center")
-    ax.set_title("Dendrogram")
+    ax.set_title(_visual_title("Dendrogram", total_submissions, len(submissions)))
     return _figure_png(fig)
+
+
+def _limit_visual_dataset(
+    submissions: list[dict[str, Any]],
+    pairs: list[dict[str, Any]],
+    limit: int = VISUAL_SUBMISSION_LIMIT,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if len(submissions) <= limit:
+        return submissions, pairs
+    limited_submissions = _limit_visual_submissions(submissions, pairs, limit)
+    selected_ids = {str(submission.get("id")) for submission in limited_submissions}
+    limited_pairs = [
+        pair
+        for pair in pairs
+        if str(pair.get("submission_a_id")) in selected_ids
+        and str(pair.get("submission_b_id")) in selected_ids
+    ]
+    return limited_submissions, limited_pairs
+
+
+def _limit_visual_submissions(
+    submissions: list[dict[str, Any]],
+    pairs: list[dict[str, Any]] | None = None,
+    limit: int = VISUAL_SUBMISSION_LIMIT,
+) -> list[dict[str, Any]]:
+    if len(submissions) <= limit:
+        return submissions
+    rank: dict[str, tuple[float, int]] = {
+        str(submission.get("id")): (0.0, 0) for submission in submissions
+    }
+    for pair in pairs or []:
+        score = max(
+            _numeric_value(pair.get("hybrid_score")),
+            _numeric_value(pair.get("document_semantic_score")),
+            _numeric_value(pair.get("embedding_score")),
+            _numeric_value(pair.get("minhash_score")),
+        )
+        for key in (str(pair.get("submission_a_id")), str(pair.get("submission_b_id"))):
+            current_score, count = rank.get(key, (0.0, 0))
+            rank[key] = (max(current_score, score), count + 1)
+
+    def sort_key(submission: dict[str, Any]) -> tuple[float, int, str]:
+        score, count = rank.get(str(submission.get("id")), (0.0, 0))
+        name = str(submission.get("student_name") or submission.get("filename") or "")
+        return (-score, -count, name)
+
+    return sorted(submissions, key=sort_key)[:limit]
+
+
+def _visual_title(title: str, total: int, shown: int) -> str:
+    note = _visual_limit_note(total, shown)
+    return f"{title} ({note})" if note else title
+
+
+def _visual_limit_note(total: int, shown: int) -> str:
+    if total <= shown:
+        return ""
+    return f"{shown}/{total} belge gösteriliyor; tüm veri tablo ve CSV raporlarında."
+
+
+def _visual_limit_svg_note(width: int, height: int, total: int, shown: int) -> str:
+    note = _visual_limit_note(total, shown)
+    if not note:
+        return ""
+    return (
+        f'<text x="{width / 2:.1f}" y="{height - 14}" text-anchor="middle" '
+        f'font-size="11" fill="rgba(29,27,22,.62)">{escape(note)}</text>'
+    )
 
 
 def _similarity_matrix(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]):

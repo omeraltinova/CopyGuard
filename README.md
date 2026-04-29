@@ -10,6 +10,7 @@ Yapilandirilmis rehberler ve indeks: [docs/README.md](docs/README.md) (mimari oz
 
 ```bash
 # 1. Bagimliliklari yukle
+
 make install
 
 # 2. LLM (ve istege bagli model adlari) icin .env

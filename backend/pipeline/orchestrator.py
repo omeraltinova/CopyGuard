@@ -26,9 +26,16 @@ from backend.core.minhash import deserialize_minhash, find_candidate_pairs
 from backend.core.scoring import hybrid_similarity_score, risk_band, scoring_weights_from_settings
 from backend.core.sections import SECTION_ORDER
 from backend.core.topics import cluster_topics
-from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
+from backend.db.models import (
+    AnalysisRun,
+    Assignment,
+    EmbeddingChunk,
+    Setting,
+    SimilarityPair,
+    Submission,
+)
 from backend.db.session import get_session_factory
-from backend.json_util import json_loads_default, json_loads_dict_default
+from backend.json_util import json_loads_dict_default
 from backend.pipeline.events import publish_assignment_event
 
 _log = logging.getLogger(__name__)
@@ -56,13 +63,16 @@ async def recover_stale_runs() -> None:
             else:
                 _log.info(
                     "Sunucu yeniden başlatıldı, analiz kurtarılıyor: assignment_id=%s run_id=%s",
-                    assignment.id, run.id,
+                    assignment.id,
+                    run.id,
                 )
                 tasks.append((assignment.id, run.mode, run.id, bool(run.skip_llm)))
         await session.commit()
 
     for assignment_id, mode, run_id, skip_llm in tasks:
-        asyncio.create_task(run_analysis(assignment_id, mode=mode, run_id=run_id, skip_llm=skip_llm, resuming=True))
+        asyncio.create_task(
+            run_analysis(assignment_id, mode=mode, run_id=run_id, skip_llm=skip_llm, resuming=True)
+        )
 
 
 async def run_analysis_batch(assignment_id: str, run_requests: list[tuple[str, str]]) -> None:
@@ -71,12 +81,15 @@ async def run_analysis_batch(assignment_id: str, run_requests: list[tuple[str, s
 
     any_completed = False
     for mode, run_id in run_requests:
-        any_completed = await run_analysis(
-            assignment_id,
-            mode=mode,
-            run_id=run_id,
-            finalize_assignment=False,
-        ) or any_completed
+        any_completed = (
+            await run_analysis(
+                assignment_id,
+                mode=mode,
+                run_id=run_id,
+                finalize_assignment=False,
+            )
+            or any_completed
+        )
 
     session_factory = get_session_factory()
     async with session_factory() as session:
@@ -216,7 +229,9 @@ async def run_analysis(
             )
             can_llm = bool(llm_config.api_key) and not skip_llm
             if not can_llm:
-                _log.info("LLM katmanı: API anahtarı yok (OpenRouter) — sadece MinHash + embedding.")
+                _log.info(
+                    "LLM katmanı: API anahtarı yok (OpenRouter) — sadece MinHash + embedding."
+                )
             else:
                 _log.info(
                     "LLM katmanı: tetik eşiğine göre OpenRouter çağrıları yapılabilir "
@@ -252,9 +267,14 @@ async def run_analysis(
                     submissions,
                     effective["embedding"]["local_model"],
                 )
-                _log.info("Doküman-level semantic cosine hesaplandı: %d çift.", len(document_semantic_scores))
+                _log.info(
+                    "Doküman-level semantic cosine hesaplandı: %d çift.",
+                    len(document_semantic_scores),
+                )
             except Exception:
-                _log.warning("Doküman-level semantic hesaplama başarısız, sinyal atlandı.", exc_info=True)
+                _log.warning(
+                    "Doküman-level semantic hesaplama başarısız, sinyal atlandı.", exc_info=True
+                )
                 document_semantic_scores = {}
 
             try:
@@ -304,8 +324,7 @@ async def run_analysis(
 
             # Section n-gram for ALL pairs — cheap string ops, expands pair_keys
             sections_by_sub = {
-                sub.id: json_loads_dict_default(sub.sections_json, {})
-                for sub in submissions
+                sub.id: json_loads_dict_default(sub.sections_json, {}) for sub in submissions
             }
             section_ngram_pairs: set[tuple[str, str]] = set()
             for idx_a, sub_a in enumerate(submissions):
@@ -343,23 +362,35 @@ async def run_analysis(
             await session.commit()
             publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
 
-            all_pair_keys = set(minhash_scores) | {
-                key
-                for key, result in semantic_results.items()
-                if result.score >= llm_trigger_embedding or result.strong_match_count >= 3
-            } | section_ngram_pairs | tfidf_pairs
+            all_pair_keys = (
+                set(minhash_scores)
+                | {
+                    key
+                    for key, result in semantic_results.items()
+                    if result.score >= llm_trigger_embedding or result.strong_match_count >= 3
+                }
+                | section_ngram_pairs
+                | tfidf_pairs
+            )
 
             # Resume: skip pairs already saved in DB for this run
             initial_done_count = 0
             if resuming and run.id:
-                done_rows = (await session.execute(
-                    select(SimilarityPair.submission_a_id, SimilarityPair.submission_b_id)
-                    .where(SimilarityPair.run_id == run.id)
-                )).all()
+                done_rows = (
+                    await session.execute(
+                        select(
+                            SimilarityPair.submission_a_id, SimilarityPair.submission_b_id
+                        ).where(SimilarityPair.run_id == run.id)
+                    )
+                ).all()
                 done_keys = {_pair_key(r[0], r[1]) for r in done_rows}
                 initial_done_count = len(done_keys)
                 all_pair_keys -= done_keys
-                _log.info("Resume: %d çift zaten işlendi, %d çift kaldı.", initial_done_count, len(all_pair_keys))
+                _log.info(
+                    "Resume: %d çift zaten işlendi, %d çift kaldı.",
+                    initial_done_count,
+                    len(all_pair_keys),
+                )
 
             pair_keys = all_pair_keys
             total_overall = initial_done_count + len(pair_keys)
@@ -383,7 +414,13 @@ async def run_analysis(
                     assignment_id,
                     assignment.status,
                 )
-                await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+                await _finish_run(
+                    session,
+                    run,
+                    status="failed",
+                    progress=run.progress,
+                    error_message="Analiz sıfırlandı veya iptal edildi.",
+                )
                 return False
 
             for index, pair_key in enumerate(sorted(pair_keys), start=1):
@@ -391,14 +428,24 @@ async def run_analysis(
                 if assignment.status == "paused":
                     _log.info(
                         "Analiz durduruldu: assignment_id=%s (%d/%d)",
-                        assignment_id, initial_done_count + index - 1, total_overall,
+                        assignment_id,
+                        initial_done_count + index - 1,
+                        total_overall,
                     )
-                    await _finish_run(session, run, status="paused", progress=run.progress, pair_count=initial_done_count + index - 1)
+                    await _finish_run(
+                        session,
+                        run,
+                        status="paused",
+                        progress=run.progress,
+                        pair_count=initial_done_count + index - 1,
+                    )
                     return False
                 if assignment.status == "completed":
                     _log.info(
                         "Analiz yarıda bırakıldı, kısmi sonuçlar korundu: assignment_id=%s (%d/%d çift)",
-                        assignment_id, initial_done_count + index - 1, total_overall,
+                        assignment_id,
+                        initial_done_count + index - 1,
+                        total_overall,
                     )
                     return True
                 if assignment.status != "analyzing":
@@ -409,12 +456,20 @@ async def run_analysis(
                         index,
                         total,
                     )
-                    await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+                    await _finish_run(
+                        session,
+                        run,
+                        status="failed",
+                        progress=run.progress,
+                        error_message="Analiz sıfırlandı veya iptal edildi.",
+                    )
                     return False
 
                 submission_a = submission_map[pair_key[0]]
                 submission_b = submission_map[pair_key[1]]
-                spans = find_matching_spans(submission_a.extracted_text, submission_b.extracted_text)
+                spans = find_matching_spans(
+                    submission_a.extracted_text, submission_b.extracted_text
+                )
                 semantic_result = semantic_results.get(pair_key)
                 if semantic_result is not None:
                     spans = (spans + semantic_result.spans)[:70]
@@ -423,7 +478,9 @@ async def run_analysis(
                 embedding_score = semantic_result.score if semantic_result is not None else None
                 document_semantic_score = document_semantic_scores.get(pair_key)
                 tfidf_score = tfidf_scores.get(pair_key)
-                chunk_overlap_score = semantic_result.coverage if semantic_result is not None else None
+                chunk_overlap_score = (
+                    semantic_result.coverage if semantic_result is not None else None
+                )
 
                 # Section-level scoring
                 secs_a = sections_by_sub.get(submission_a.id, {})
@@ -433,14 +490,18 @@ async def run_analysis(
                 max_section_label: str | None = None
                 section_breakdown_json: str | None = None
                 if secs_a and secs_b:
-                    max_section_semantic, max_section_ngram, sec_label, sec_breakdown = _score_section_pair(
-                        secs_a,
-                        secs_b,
-                        section_embs_by_sub.get(submission_a.id, {}),
-                        section_embs_by_sub.get(submission_b.id, {}),
+                    max_section_semantic, max_section_ngram, sec_label, sec_breakdown = (
+                        _score_section_pair(
+                            secs_a,
+                            secs_b,
+                            section_embs_by_sub.get(submission_a.id, {}),
+                            section_embs_by_sub.get(submission_b.id, {}),
+                        )
                     )
                     max_section_label = sec_label or None
-                    section_breakdown_json = json.dumps(sec_breakdown, ensure_ascii=False) if sec_breakdown else None
+                    section_breakdown_json = (
+                        json.dumps(sec_breakdown, ensure_ascii=False) if sec_breakdown else None
+                    )
 
                 hybrid_score = hybrid_similarity_score(
                     minhash_score=minhash_score,
@@ -485,7 +546,9 @@ async def run_analysis(
                 )
 
                 if _should_call_llm(
-                    can_llm and not llm_disabled_by_rate_limit and not llm_disabled_by_provider_error,
+                    can_llm
+                    and not llm_disabled_by_rate_limit
+                    and not llm_disabled_by_provider_error,
                     minhash_score,
                     embedding_score,
                     llm_trigger_minhash,
@@ -542,7 +605,9 @@ async def run_analysis(
                             exc_info=True,
                         )
                     except Exception:
-                        _log.warning("LLM çağrısı başarısız (çift yine de kaydedilir).", exc_info=True)
+                        _log.warning(
+                            "LLM çağrısı başarısız (çift yine de kaydedilir).", exc_info=True
+                        )
                     finally:
                         last_llm_finished_at = time.perf_counter()
 
@@ -555,9 +620,16 @@ async def run_analysis(
                 await session.commit()
                 publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
                 if index in (1, total) or (total > 1 and index % _progress_log_step == 0):
-                    _log.info("İlerleme: %d/%d adım, progress=%.0f%%", current_done, total_overall, new_p * 100)
+                    _log.info(
+                        "İlerleme: %d/%d adım, progress=%.0f%%",
+                        current_done,
+                        total_overall,
+                        new_p * 100,
+                    )
 
-            await _finish_run(session, run, status="completed", progress=1.0, pair_count=len(pair_keys))
+            await _finish_run(
+                session, run, status="completed", progress=1.0, pair_count=len(pair_keys)
+            )
             await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
             _log.info("Analiz bitti: assignment_id=%s", assignment_id)
             return True
@@ -569,7 +641,9 @@ async def run_analysis(
             if _run_id is not None:
                 run = await session.get(AnalysisRun, _run_id)
                 if run is not None:
-                    await _finish_run(session, run, status="failed", progress=run.progress, error_message=error)
+                    await _finish_run(
+                        session, run, status="failed", progress=run.progress, error_message=error
+                    )
             if assignment is not None and finalize_assignment:
                 assignment.status = "failed"
                 assignment.progress = 0.0
@@ -633,7 +707,9 @@ class _AdaptiveLLMLimiter:
             self.consecutive_success = 0
             _log.warning(
                 "Tam AI: rate limit, eşzamanlılık %d→%d, %.1fs cooldown.",
-                old, self.capacity, cooldown,
+                old,
+                self.capacity,
+                cooldown,
             )
             self.cond.notify_all()
 
@@ -676,8 +752,9 @@ async def _run_full_ai_analysis(
     if resuming and run.id:
         done_rows = (
             await session.execute(
-                select(SimilarityPair.submission_a_id, SimilarityPair.submission_b_id)
-                .where(SimilarityPair.run_id == run.id)
+                select(SimilarityPair.submission_a_id, SimilarityPair.submission_b_id).where(
+                    SimilarityPair.run_id == run.id
+                )
             )
         ).all()
         done_keys = {(r[0], r[1]) for r in done_rows}
@@ -685,7 +762,8 @@ async def _run_full_ai_analysis(
         all_pair_keys = [pk for pk in all_pair_keys if pk not in done_keys]
         _log.info(
             "Tam AI resume: %d çift zaten işlendi, %d çift kaldı.",
-            initial_done_count, len(all_pair_keys),
+            initial_done_count,
+            len(all_pair_keys),
         )
 
     pair_keys = all_pair_keys
@@ -694,7 +772,10 @@ async def _run_full_ai_analysis(
 
     _log.info(
         "Tam AI analizi başladı: %d dosya, %d çift, eşzamanlılık=%d (metin limiti: %d karakter).",
-        len(submissions), total_overall, target_concurrency, max_chars,
+        len(submissions),
+        total_overall,
+        target_concurrency,
+        max_chars,
     )
 
     if not resuming:
@@ -703,7 +784,9 @@ async def _run_full_ai_analysis(
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
 
     if remaining == 0:
-        await _finish_run(session, run, status="completed", progress=1.0, pair_count=initial_done_count)
+        await _finish_run(
+            session, run, status="completed", progress=1.0, pair_count=initial_done_count
+        )
         _log.info("Tam AI analizi bitti (kalan iş yok): assignment_id=%s", assignment_id)
         return True
 
@@ -793,7 +876,9 @@ async def _run_full_ai_analysis(
             sub_a = submission_map[pk[0]]
             sub_b = submission_map[pk[1]]
             spans = _spans_from_llm_evidence(
-                sub_a.extracted_text, sub_b.extracted_text, llm_result.evidence,
+                sub_a.extracted_text,
+                sub_b.extracted_text,
+                llm_result.evidence,
             )
             pair = SimilarityPair(
                 id=str(uuid4()),
@@ -823,10 +908,14 @@ async def _run_full_ai_analysis(
                 await session.commit()
                 publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
 
-            if current_done in (1, total_overall) or (total_overall > 1 and current_done % progress_log_step == 0):
+            if current_done in (1, total_overall) or (
+                total_overall > 1 and current_done % progress_log_step == 0
+            ):
                 _log.info(
                     "Tam AI ilerleme: %d/%d çift, progress=%.0f%%",
-                    current_done, total_overall, new_progress * 100,
+                    current_done,
+                    total_overall,
+                    new_progress * 100,
                 )
     finally:
         stop_event.set()
@@ -839,28 +928,52 @@ async def _run_full_ai_analysis(
 
     if fatal_error is not None:
         _log.error("Tam AI analizi LLM hatası nedeniyle durduruldu: %s", fatal_error)
-        await _finish_run(session, run, status="failed", progress=run.progress, error_message=str(fatal_error))
+        await _finish_run(
+            session, run, status="failed", progress=run.progress, error_message=str(fatal_error)
+        )
         return False
 
     if early_status == "paused":
         _log.info(
             "Tam AI analizi durduruldu: assignment_id=%s (%d/%d)",
-            assignment_id, initial_done_count + completed, total_overall,
+            assignment_id,
+            initial_done_count + completed,
+            total_overall,
         )
-        await _finish_run(session, run, status="paused", progress=run.progress, pair_count=initial_done_count + completed)
+        await _finish_run(
+            session,
+            run,
+            status="paused",
+            progress=run.progress,
+            pair_count=initial_done_count + completed,
+        )
         return False
     if early_status == "completed_kept":
         _log.info(
             "Tam AI analizi yarıda bırakıldı, kısmi sonuçlar korundu: assignment_id=%s (%d/%d)",
-            assignment_id, initial_done_count + completed, total_overall,
+            assignment_id,
+            initial_done_count + completed,
+            total_overall,
         )
         return True
     if early_status == "cancelled":
-        _log.info("Tam AI analizi iptal edildi/sıfırlandı: assignment_id=%s status=%s", assignment_id, assignment.status)
-        await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+        _log.info(
+            "Tam AI analizi iptal edildi/sıfırlandı: assignment_id=%s status=%s",
+            assignment_id,
+            assignment.status,
+        )
+        await _finish_run(
+            session,
+            run,
+            status="failed",
+            progress=run.progress,
+            error_message="Analiz sıfırlandı veya iptal edildi.",
+        )
         return False
 
-    await _finish_run(session, run, status="completed", progress=1.0, pair_count=initial_done_count + completed)
+    await _finish_run(
+        session, run, status="completed", progress=1.0, pair_count=initial_done_count + completed
+    )
     _log.info("Tam AI analizi bitti: assignment_id=%s", assignment_id)
     return True
 
@@ -941,7 +1054,9 @@ def _friendly_error_message(exc: Exception) -> str:
     if isinstance(exc, LLMProviderError):
         return str(exc)
     if isinstance(exc, LLMRateLimitError):
-        return "OpenRouter rate limiti aşıldı; daha sonra tekrar deneyin veya çağrı aralığını artırın."
+        return (
+            "OpenRouter rate limiti aşıldı; daha sonra tekrar deneyin veya çağrı aralığını artırın."
+        )
     message = str(exc).strip()
     return message or "Analiz beklenmeyen bir hata nedeniyle tamamlanamadı."
 
@@ -982,7 +1097,9 @@ async def _compute_semantic_results(
         model_name,
     )
     model = get_local_embedding_model(model_name, cache_dir)
-    chunks_by_submission = {submission.id: split_sentences(submission.extracted_text) for submission in submissions}
+    chunks_by_submission = {
+        submission.id: split_sentences(submission.extracted_text) for submission in submissions
+    }
     for sub in submissions:
         n = len(chunks_by_submission[sub.id])
         _log.info("  + %s: %d cümle (>=5 kelime)", sub.student_name or sub.filename, n)
@@ -1015,7 +1132,9 @@ async def _compute_semantic_results(
             )
     await session.commit()
     n_pairs_oe = max(1, len(submissions) * (len(submissions) - 1) // 2)
-    _log.info("Anlamsal cosines: %d gönderi çifti karşılaştırılıyor (embedding benzerliği)…", n_pairs_oe)
+    _log.info(
+        "Anlamsal cosines: %d gönderi çifti karşılaştırılıyor (embedding benzerliği)…", n_pairs_oe
+    )
 
     results = {}
     for index, submission_a in enumerate(submissions):
@@ -1192,7 +1311,9 @@ def _is_llm_suspicious(category: str, confidence: float) -> bool:
     return category == "kelime_kopya" or (category == "paraphrase" and confidence >= 0.6)
 
 
-def _context_text(text: str, spans: list[dict], side: str, radius: int = 200, max_chars: int = 3000) -> str:
+def _context_text(
+    text: str, spans: list[dict], side: str, radius: int = 200, max_chars: int = 3000
+) -> str:
     if not spans:
         return text[:max_chars]
     pieces: list[str] = []
@@ -1218,12 +1339,17 @@ def _matched_excerpts(text_a: str, text_b: str, spans: list[dict], max_items: in
 # Section-level analysis helpers
 # ---------------------------------------------------------------------------
 
+
 def _ngram_jaccard_texts(text_a: str, text_b: str, n: int = 5) -> float:
     tokens_a = text_a.lower().split()
     tokens_b = text_b.lower().split()
 
     def ngrams(tokens: list[str]) -> set[str]:
-        return {" ".join(tokens[i : i + n]) for i in range(len(tokens) - n + 1)} if len(tokens) >= n else set()
+        return (
+            {" ".join(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
+            if len(tokens) >= n
+            else set()
+        )
 
     a = ngrams(tokens_a)
     b = ngrams(tokens_b)

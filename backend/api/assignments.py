@@ -9,13 +9,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.ai.llm_client import llm_config_from_settings
+from backend.api.cleanup import delete_assignment_tree
 from backend.api.schemas import AnalysisRequest, AssignmentUpdate
 from backend.api.serializers import (
     serialize_analysis_run,
@@ -45,7 +56,14 @@ from backend.core.normalize import normalize_text
 from backend.core.preprocessing import clean_corpus_texts
 from backend.core.sections import detect_sections
 from backend.core.shingling import word_shingles
-from backend.db.models import AnalysisRun, Assignment, EmbeddingChunk, Setting, SimilarityPair, Submission
+from backend.db.models import (
+    AnalysisRun,
+    Assignment,
+    EmbeddingChunk,
+    Setting,
+    SimilarityPair,
+    Submission,
+)
 from backend.db.session import get_session
 from backend.pipeline.events import (
     format_sse,
@@ -53,7 +71,7 @@ from backend.pipeline.events import (
     subscribe_assignment_events,
     unsubscribe_assignment_events,
 )
-from backend.pipeline.orchestrator import recover_stale_runs, run_analysis, run_analysis_batch
+from backend.pipeline.orchestrator import run_analysis, run_analysis_batch
 
 router = APIRouter(prefix="/api/assignments", tags=["assignments"])
 
@@ -62,7 +80,9 @@ router = APIRouter(prefix="/api/assignments", tags=["assignments"])
 async def get_assignment(assignment_id: str, session: AsyncSession = Depends(get_session)) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     submissions = (
         await session.scalars(
@@ -94,7 +114,9 @@ async def update_assignment(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     if payload.title is not None:
         assignment.title = payload.title.strip()
@@ -107,14 +129,18 @@ async def update_assignment(
 
 
 @router.delete("/{assignment_id}", status_code=204)
-async def delete_assignment(assignment_id: str, session: AsyncSession = Depends(get_session)) -> None:
+async def delete_assignment(
+    assignment_id: str, session: AsyncSession = Depends(get_session)
+) -> None:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
     upload_dir = get_config().uploads_dir / assignment_id
     if upload_dir.exists():
         await to_thread(shutil.rmtree, upload_dir, ignore_errors=True)
-    await session.execute(delete(Assignment).where(Assignment.id == assignment_id))
+    await delete_assignment_tree(session, [assignment_id])
     await session.commit()
 
 
@@ -127,7 +153,9 @@ async def upload_submissions(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     extracted_items: list[tuple[str, str, Path, str]] = []
     for file in files:
@@ -197,7 +225,9 @@ async def upload_submissions(
 
     assignment.status = "draft"
     assignment.progress = 0.0
-    await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
+    await session.execute(
+        delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id)
+    )
     await session.execute(delete(AnalysisRun).where(AnalysisRun.assignment_id == assignment_id))
     await session.commit()
     return {"uploaded": uploaded}
@@ -212,7 +242,9 @@ async def analyze_assignment(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     submission_count = await session.scalar(
         select(func.count(Submission.id)).where(Submission.assignment_id == assignment_id)
@@ -220,7 +252,10 @@ async def analyze_assignment(
     if (submission_count or 0) < 2:
         raise HTTPException(
             status_code=400,
-            detail={"error": "Analiz için en az iki dosya yükleyin.", "code": "not_enough_submissions"},
+            detail={
+                "error": "Analiz için en az iki dosya yükleyin.",
+                "code": "not_enough_submissions",
+            },
         )
 
     mode = payload.mode if payload else "hybrid"
@@ -258,9 +293,13 @@ async def analyze_assignment(
     await session.commit()
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
     if len(runs) == 1:
-        background_tasks.add_task(run_analysis, assignment_id, runs[0].mode, runs[0].id, skip_llm=skip_llm)
+        background_tasks.add_task(
+            run_analysis, assignment_id, runs[0].mode, runs[0].id, skip_llm=skip_llm
+        )
     else:
-        background_tasks.add_task(run_analysis_batch, assignment_id, [(run.mode, run.id) for run in runs])
+        background_tasks.add_task(
+            run_analysis_batch, assignment_id, [(run.mode, run.id) for run in runs]
+        )
     return {
         "status": "analyzing",
         "assignment_id": assignment_id,
@@ -276,9 +315,13 @@ async def pause_assignment_analysis(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
     if assignment.status != "analyzing":
-        raise HTTPException(status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"})
+        raise HTTPException(
+            status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"}
+        )
 
     running_run = await session.scalar(
         select(AnalysisRun)
@@ -301,9 +344,13 @@ async def resume_assignment_analysis(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
     if assignment.status != "paused":
-        raise HTTPException(status_code=400, detail={"error": "Analiz duraklatılmış değil.", "code": "not_paused"})
+        raise HTTPException(
+            status_code=400, detail={"error": "Analiz duraklatılmış değil.", "code": "not_paused"}
+        )
 
     paused_run = await session.scalar(
         select(AnalysisRun)
@@ -311,15 +358,22 @@ async def resume_assignment_analysis(
         .order_by(AnalysisRun.created_at.desc())
     )
     if paused_run is None:
-        raise HTTPException(status_code=400, detail={"error": "Devam edilecek analiz oturumu bulunamadı.", "code": "no_paused_run"})
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Devam edilecek analiz oturumu bulunamadı.", "code": "no_paused_run"},
+        )
 
     assignment.status = "analyzing"
     paused_run.status = "running"
     await session.commit()
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
     background_tasks.add_task(
-        run_analysis, assignment_id, paused_run.mode, paused_run.id,
-        skip_llm=bool(paused_run.skip_llm), resuming=True,
+        run_analysis,
+        assignment_id,
+        paused_run.mode,
+        paused_run.id,
+        skip_llm=bool(paused_run.skip_llm),
+        resuming=True,
     )
     return {"status": "analyzing", "run_id": paused_run.id}
 
@@ -331,9 +385,13 @@ async def stop_assignment_analysis(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
     if assignment.status not in ("analyzing", "paused"):
-        raise HTTPException(status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"})
+        raise HTTPException(
+            status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"}
+        )
 
     running_run = await session.scalar(
         select(AnalysisRun)
@@ -361,15 +419,23 @@ async def reset_assignment_analysis(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     submission_ids = (
-        await session.scalars(select(Submission.id).where(Submission.assignment_id == assignment_id))
+        await session.scalars(
+            select(Submission.id).where(Submission.assignment_id == assignment_id)
+        )
     ).all()
-    await session.execute(delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id))
+    await session.execute(
+        delete(SimilarityPair).where(SimilarityPair.assignment_id == assignment_id)
+    )
     await session.execute(delete(AnalysisRun).where(AnalysisRun.assignment_id == assignment_id))
     if submission_ids:
-        await session.execute(delete(EmbeddingChunk).where(EmbeddingChunk.submission_id.in_(submission_ids)))
+        await session.execute(
+            delete(EmbeddingChunk).where(EmbeddingChunk.submission_id.in_(submission_ids))
+        )
 
     assignment.status = "draft"
     assignment.progress = 0.0
@@ -392,7 +458,9 @@ async def stream_assignment_events(
 ) -> StreamingResponse:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     initial = _assignment_status_payload(assignment)
 
@@ -422,10 +490,14 @@ async def stream_assignment_events(
 
 
 @router.get("/{assignment_id}/status")
-async def get_assignment_status(assignment_id: str, session: AsyncSession = Depends(get_session)) -> dict:
+async def get_assignment_status(
+    assignment_id: str, session: AsyncSession = Depends(get_session)
+) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
     return {
         "id": assignment.id,
         "status": assignment.status,
@@ -435,10 +507,14 @@ async def get_assignment_status(assignment_id: str, session: AsyncSession = Depe
 
 
 @router.get("/{assignment_id}/runs")
-async def list_assignment_runs(assignment_id: str, session: AsyncSession = Depends(get_session)) -> list[dict]:
+async def list_assignment_runs(
+    assignment_id: str, session: AsyncSession = Depends(get_session)
+) -> list[dict]:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     runs = (
         await session.scalars(
@@ -459,12 +535,19 @@ async def compare_assignment_runs(
 ) -> dict:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     left_run = await _run_for_compare(session, assignment_id, left_run_id, "hybrid")
     right_run = await _run_for_compare(session, assignment_id, right_run_id, "full_ai")
     if left_run is None or right_run is None:
-        return {"left_run": serialize_analysis_run(left_run) if left_run else None, "right_run": serialize_analysis_run(right_run) if right_run else None, "rows": [], "summary": {}}
+        return {
+            "left_run": serialize_analysis_run(left_run) if left_run else None,
+            "right_run": serialize_analysis_run(right_run) if right_run else None,
+            "rows": [],
+            "summary": {},
+        }
 
     left_pairs = await _pairs_for_run(session, left_run.id)
     right_pairs = await _pairs_for_run(session, right_run.id)
@@ -491,7 +574,9 @@ async def list_assignment_pairs(
 ) -> list[dict]:
     assignment = await session.get(Assignment, assignment_id)
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
 
     selected_run_id = run_id
     if selected_run_id is None:
@@ -507,7 +592,9 @@ async def list_assignment_pairs(
     pairs = (
         await session.scalars(
             select(SimilarityPair)
-            .options(selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b))
+            .options(
+                selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b)
+            )
             .where(*conditions)
             .order_by(
                 SimilarityPair.flagged.desc(),
@@ -615,7 +702,9 @@ async def assignment_topic_distribution(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     assignment, _ = await _assignment_report_data(session, assignment_id, None)
-    svg = topic_distribution_svg([serialize_submission(submission) for submission in assignment.submissions])
+    svg = topic_distribution_svg(
+        [serialize_submission(submission) for submission in assignment.submissions]
+    )
     return Response(svg, media_type="image/svg+xml")
 
 
@@ -625,7 +714,9 @@ async def assignment_topic_distribution_png(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     assignment, _ = await _assignment_report_data(session, assignment_id, None)
-    png = topic_distribution_png([serialize_submission(submission) for submission in assignment.submissions])
+    png = topic_distribution_png(
+        [serialize_submission(submission) for submission in assignment.submissions]
+    )
     return Response(png, media_type="image/png")
 
 
@@ -635,7 +726,9 @@ async def assignment_cluster_plot(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     assignment, _ = await _assignment_report_data(session, assignment_id, None)
-    svg = cluster_plot_svg([serialize_submission(submission) for submission in assignment.submissions])
+    svg = cluster_plot_svg(
+        [serialize_submission(submission) for submission in assignment.submissions]
+    )
     return Response(svg, media_type="image/svg+xml")
 
 
@@ -659,7 +752,9 @@ async def assignment_dendrogram(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     assignment, _ = await _assignment_report_data(session, assignment_id, None)
-    svg = dendrogram_svg([serialize_submission(submission) for submission in assignment.submissions])
+    svg = dendrogram_svg(
+        [serialize_submission(submission) for submission in assignment.submissions]
+    )
     return Response(svg, media_type="image/svg+xml")
 
 
@@ -729,7 +824,9 @@ async def _pairs_for_run(session: AsyncSession, run_id: str) -> list[SimilarityP
     return (
         await session.scalars(
             select(SimilarityPair)
-            .options(selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b))
+            .options(
+                selectinload(SimilarityPair.submission_a), selectinload(SimilarityPair.submission_b)
+            )
             .where(SimilarityPair.run_id == run_id)
         )
     ).all()
@@ -746,14 +843,22 @@ async def _assignment_report_data(
         options=[selectinload(Assignment.submissions)],
     )
     if assignment is None:
-        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
-    run = await _latest_run(session, assignment_id) if run_id is None else await session.get(AnalysisRun, run_id)
+        raise HTTPException(
+            status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
+    run = (
+        await _latest_run(session, assignment_id)
+        if run_id is None
+        else await session.get(AnalysisRun, run_id)
+    )
     if run is None or run.assignment_id != assignment_id:
         return assignment, []
     return assignment, await _pairs_for_run(session, run.id)
 
 
-def _compare_pairs(left_pairs: list[SimilarityPair], right_pairs: list[SimilarityPair]) -> list[dict]:
+def _compare_pairs(
+    left_pairs: list[SimilarityPair], right_pairs: list[SimilarityPair]
+) -> list[dict]:
     left_by_key = {_submission_pair_key(pair): pair for pair in left_pairs}
     right_by_key = {_submission_pair_key(pair): pair for pair in right_pairs}
     rows: list[dict] = []

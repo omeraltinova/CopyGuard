@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.cleanup import delete_assignment_tree
 from backend.api.schemas import AssignmentCreate, CourseCreate, CourseUpdate
 from backend.api.serializers import serialize_assignment, serialize_course
 from backend.config import get_config
@@ -19,9 +20,7 @@ router = APIRouter(prefix="/api/courses", tags=["courses"])
 
 @router.get("")
 async def list_courses(session: AsyncSession = Depends(get_session)) -> list[dict]:
-    courses = (
-        await session.scalars(select(Course).order_by(Course.created_at.desc()))
-    ).all()
+    courses = (await session.scalars(select(Course).order_by(Course.created_at.desc()))).all()
     if not courses:
         return []
 
@@ -76,7 +75,9 @@ async def list_courses(session: AsyncSession = Depends(get_session)) -> list[dic
 
 
 @router.post("", status_code=201)
-async def create_course(payload: CourseCreate, session: AsyncSession = Depends(get_session)) -> dict:
+async def create_course(
+    payload: CourseCreate, session: AsyncSession = Depends(get_session)
+) -> dict:
     course = Course(
         id=str(uuid4()),
         name=payload.name.strip(),
@@ -92,7 +93,9 @@ async def create_course(payload: CourseCreate, session: AsyncSession = Depends(g
 async def get_course(course_id: str, session: AsyncSession = Depends(get_session)) -> dict:
     course = await session.get(Course, course_id)
     if course is None:
-        raise HTTPException(status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"}
+        )
 
     assignment_rows = await session.execute(
         select(
@@ -124,7 +127,9 @@ async def update_course(
 ) -> dict:
     course = await session.get(Course, course_id)
     if course is None:
-        raise HTTPException(status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"}
+        )
 
     if payload.name is not None:
         course.name = payload.name.strip()
@@ -140,12 +145,12 @@ async def update_course(
 async def delete_course(course_id: str, session: AsyncSession = Depends(get_session)) -> None:
     course = await session.get(Course, course_id)
     if course is None:
-        raise HTTPException(status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"}
+        )
 
     assignment_ids = (
-        await session.scalars(
-            select(Assignment.id).where(Assignment.course_id == course_id)
-        )
+        await session.scalars(select(Assignment.id).where(Assignment.course_id == course_id))
     ).all()
 
     for assignment_id in assignment_ids:
@@ -153,6 +158,7 @@ async def delete_course(course_id: str, session: AsyncSession = Depends(get_sess
         if upload_dir.exists():
             await to_thread(shutil.rmtree, upload_dir, ignore_errors=True)
 
+    await delete_assignment_tree(session, assignment_ids)
     await session.execute(delete(Course).where(Course.id == course_id))
     await session.commit()
 
@@ -165,7 +171,9 @@ async def create_assignment(
 ) -> dict:
     course = await session.get(Course, course_id)
     if course is None:
-        raise HTTPException(status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Ders bulunamadı.", "code": "course_not_found"}
+        )
 
     assignment = Assignment(
         id=str(uuid4()),

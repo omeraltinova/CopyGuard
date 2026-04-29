@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import httpx
+from sqlalchemy import func, select
 
 import backend.ai.llm_client as llm_client_module
 import backend.config as config_module
@@ -9,9 +10,106 @@ from backend.api import courses as courses_api
 from backend.api import submissions as submissions_api
 from backend.api import settings as settings_api
 from backend.config import AppConfig
-from backend.db.models import Assignment
+from backend.db.models import (
+    AnalysisRun,
+    Assignment,
+    Course,
+    EmbeddingChunk,
+    SimilarityPair,
+    Submission,
+)
 from backend.db.session import get_session, get_session_factory, init_database
 from backend.main import app
+
+
+async def _seed_analyzed_assignment(
+    session_factory,
+    config: AppConfig,
+    *,
+    course_id: str,
+    assignment_id: str,
+) -> tuple[str, str]:
+    upload_dir = config.uploads_dir / assignment_id
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    first_path = upload_dir / "first.txt"
+    second_path = upload_dir / "second.txt"
+    first_path.write_text("ilk metin", encoding="utf-8")
+    second_path.write_text("ikinci metin", encoding="utf-8")
+
+    async with session_factory() as session:
+        session.add_all(
+            [
+                Course(id=course_id, name=f"Course {course_id}"),
+                Assignment(
+                    id=assignment_id,
+                    course_id=course_id,
+                    title=f"Assignment {assignment_id}",
+                    status="completed",
+                    progress=1.0,
+                ),
+                Submission(
+                    id=f"{assignment_id}-s1",
+                    assignment_id=assignment_id,
+                    student_name="A",
+                    filename="first.txt",
+                    file_path=str(first_path),
+                    extracted_text="ilk metin",
+                ),
+                Submission(
+                    id=f"{assignment_id}-s2",
+                    assignment_id=assignment_id,
+                    student_name="B",
+                    filename="second.txt",
+                    file_path=str(second_path),
+                    extracted_text="ikinci metin",
+                ),
+                EmbeddingChunk(
+                    submission_id=f"{assignment_id}-s1",
+                    sentence_index=0,
+                    sentence_text="ilk metin",
+                    char_start=0,
+                    char_end=8,
+                    embedding=b"vector-a",
+                ),
+                EmbeddingChunk(
+                    submission_id=f"{assignment_id}-s2",
+                    sentence_index=0,
+                    sentence_text="ikinci metin",
+                    char_start=0,
+                    char_end=11,
+                    embedding=b"vector-b",
+                ),
+                AnalysisRun(
+                    id=f"{assignment_id}-run",
+                    assignment_id=assignment_id,
+                    mode="hybrid",
+                    status="completed",
+                    progress=1.0,
+                    pair_count=1,
+                ),
+                SimilarityPair(
+                    id=f"{assignment_id}-pair",
+                    assignment_id=assignment_id,
+                    run_id=f"{assignment_id}-run",
+                    submission_a_id=f"{assignment_id}-s1",
+                    submission_b_id=f"{assignment_id}-s2",
+                    minhash_score=1.0,
+                    reviewed=False,
+                    flagged=False,
+                ),
+            ]
+        )
+        await session.commit()
+
+    return f"{assignment_id}-s1", f"{assignment_id}-s2"
+
+
+async def _count_rows(session_factory, *models: type) -> dict[str, int]:
+    async with session_factory() as session:
+        return {
+            model.__tablename__: await session.scalar(select(func.count()).select_from(model))
+            for model in models
+        }
 
 
 async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatch) -> None:
@@ -40,9 +138,19 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
         async with session_factory() as session:
             yield session
 
-    async def fake_run_analysis(assignment_id: str, mode: str = "hybrid", run_id: str | None = None) -> bool:
+    async def fake_run_analysis(
+        assignment_id: str,
+        mode: str = "hybrid",
+        run_id: str | None = None,
+        finalize_assignment: bool = True,
+        skip_llm: bool = False,
+        resuming: bool = False,
+    ) -> bool:
         assert mode == "hybrid"
         assert run_id is not None
+        assert finalize_assignment
+        assert not skip_llm
+        assert not resuming
         async with session_factory() as session:
             assignment = await session.get(Assignment, assignment_id)
             assert assignment is not None
@@ -205,6 +313,160 @@ async def test_upload_only_skipped_files_returns_400(tmp_path: Path, monkeypatch
         app.dependency_overrides.clear()
 
 
+async def test_delete_assignment_cleans_dependent_rows(tmp_path: Path, monkeypatch) -> None:
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
+    await init_database(config)
+    session_factory = get_session_factory(config)
+
+    async def override_session():
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(assignments_api, "get_config", lambda: config)
+    app.dependency_overrides[get_session] = override_session
+
+    try:
+        await _seed_analyzed_assignment(
+            session_factory,
+            config,
+            course_id="course-assignment-delete",
+            assignment_id="assignment-delete",
+        )
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete("/api/assignments/assignment-delete")
+            assert response.status_code == 204
+
+        assert not (config.uploads_dir / "assignment-delete").exists()
+        counts = await _count_rows(
+            session_factory,
+            Course,
+            Assignment,
+            Submission,
+            EmbeddingChunk,
+            AnalysisRun,
+            SimilarityPair,
+        )
+        assert counts == {
+            "courses": 1,
+            "assignments": 0,
+            "submissions": 0,
+            "embedding_chunks": 0,
+            "analysis_runs": 0,
+            "similarity_pairs": 0,
+        }
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_delete_course_cleans_assignments_and_analysis_rows(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
+    await init_database(config)
+    session_factory = get_session_factory(config)
+
+    async def override_session():
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(courses_api, "get_config", lambda: config)
+    app.dependency_overrides[get_session] = override_session
+
+    try:
+        await _seed_analyzed_assignment(
+            session_factory,
+            config,
+            course_id="course-delete",
+            assignment_id="course-delete-assignment",
+        )
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete("/api/courses/course-delete")
+            assert response.status_code == 204
+
+        assert not (config.uploads_dir / "course-delete-assignment").exists()
+        counts = await _count_rows(
+            session_factory,
+            Course,
+            Assignment,
+            Submission,
+            EmbeddingChunk,
+            AnalysisRun,
+            SimilarityPair,
+        )
+        assert counts == {
+            "courses": 0,
+            "assignments": 0,
+            "submissions": 0,
+            "embedding_chunks": 0,
+            "analysis_runs": 0,
+            "similarity_pairs": 0,
+        }
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_delete_submission_resets_assignment_analysis_rows(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
+    await init_database(config)
+    session_factory = get_session_factory(config)
+
+    async def override_session():
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(submissions_api, "get_config", lambda: config)
+    app.dependency_overrides[get_session] = override_session
+
+    try:
+        submission_id, _ = await _seed_analyzed_assignment(
+            session_factory,
+            config,
+            course_id="course-submission-delete",
+            assignment_id="submission-delete-assignment",
+        )
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete(f"/api/submissions/{submission_id}")
+            assert response.status_code == 204
+
+            assignment_response = await client.get("/api/assignments/submission-delete-assignment")
+            assert assignment_response.status_code == 200
+            assignment_body = assignment_response.json()
+            assert assignment_body["status"] == "draft"
+            assert assignment_body["progress"] == 0.0
+            assert assignment_body["pair_count"] == 0
+            assert assignment_body["run_count"] == 0
+
+        assert not (config.uploads_dir / "submission-delete-assignment" / "first.txt").exists()
+        counts = await _count_rows(
+            session_factory,
+            Assignment,
+            Submission,
+            EmbeddingChunk,
+            AnalysisRun,
+            SimilarityPair,
+        )
+        assert counts == {
+            "assignments": 1,
+            "submissions": 1,
+            "embedding_chunks": 1,
+            "analysis_runs": 0,
+            "similarity_pairs": 0,
+        }
+    finally:
+        app.dependency_overrides.clear()
+
+
 async def test_get_submission_detail_and_download(tmp_path: Path, monkeypatch) -> None:
     for key in (
         "KOPYA_TESPIT_OPENROUTER_API_KEY",
@@ -240,17 +502,35 @@ async def test_get_submission_detail_and_download(tmp_path: Path, monkeypatch) -
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            course_response = await client.post("/api/courses", json={"name": "C", "instructor_name": "X"})
+            course_response = await client.post(
+                "/api/courses", json={"name": "C", "instructor_name": "X"}
+            )
             cid = course_response.json()["id"]
-            assignment_response = await client.post(f"/api/courses/{cid}/assignments", json={"title": "A"})
+            assignment_response = await client.post(
+                f"/api/courses/{cid}/assignments", json={"title": "A"}
+            )
             aid = assignment_response.json()["id"]
 
             with sample.open("rb") as f1, sample.open("rb") as f2:
                 await client.post(
                     f"/api/assignments/{aid}/submissions",
                     files=[
-                        ("files", ("a.docx", f1, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
-                        ("files", ("b.docx", f2, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+                        (
+                            "files",
+                            (
+                                "a.docx",
+                                f1,
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            ),
+                        ),
+                        (
+                            "files",
+                            (
+                                "b.docx",
+                                f2,
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            ),
+                        ),
                     ],
                 )
 

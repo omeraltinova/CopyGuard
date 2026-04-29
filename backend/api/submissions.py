@@ -4,12 +4,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.cleanup import delete_submission_and_reset_analysis
 from backend.api.serializers import serialize_submission_detail
 from backend.config import get_config
-from backend.db.models import Assignment, SimilarityPair, Submission
+from backend.db.models import Assignment, Submission
 from backend.db.session import get_session
 
 router = APIRouter(prefix="/api/submissions", tags=["submissions"])
@@ -33,7 +33,10 @@ def _safe_submission_file_path(submission: Submission) -> Path:
     except ValueError as exc:
         raise HTTPException(
             status_code=403,
-            detail={"error": "Dosya yolu güvenlik kontrolünden geçmedi.", "code": "invalid_file_path"},
+            detail={
+                "error": "Dosya yolu güvenlik kontrolünden geçmedi.",
+                "code": "invalid_file_path",
+            },
         ) from exc
     if not path.is_file():
         raise HTTPException(
@@ -47,7 +50,9 @@ def _safe_submission_file_path(submission: Submission) -> Path:
 async def get_submission(submission_id: str, session: AsyncSession = Depends(get_session)) -> dict:
     submission = await session.get(Submission, submission_id)
     if submission is None:
-        raise HTTPException(status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"}
+        )
     return serialize_submission_detail(submission)
 
 
@@ -58,7 +63,9 @@ async def download_submission_file(
 ) -> FileResponse:
     submission = await session.get(Submission, submission_id)
     if submission is None:
-        raise HTTPException(status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"}
+        )
     path = _safe_submission_file_path(submission)
     suffix = path.suffix.lower()
     media_type = _FILE_MEDIA_TYPES.get(suffix, "application/octet-stream")
@@ -71,29 +78,25 @@ async def download_submission_file(
 
 
 @router.delete("/{submission_id}", status_code=204)
-async def delete_submission(submission_id: str, session: AsyncSession = Depends(get_session)) -> None:
+async def delete_submission(
+    submission_id: str, session: AsyncSession = Depends(get_session)
+) -> None:
     submission = await session.get(Submission, submission_id)
     if submission is None:
-        raise HTTPException(status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"})
+        raise HTTPException(
+            status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"}
+        )
 
     file_path = Path(submission.file_path)
     if file_path.exists():
         file_path.unlink()
 
-    assignment_id = submission.assignment_id
-    await session.execute(
-        delete(SimilarityPair).where(
-            or_(
-                SimilarityPair.submission_a_id == submission_id,
-                SimilarityPair.submission_b_id == submission_id,
-            )
-        )
-    )
-    await session.execute(delete(Submission).where(Submission.id == submission_id))
+    assignment_id = await delete_submission_and_reset_analysis(session, submission)
 
     assignment = await session.get(Assignment, assignment_id)
     if assignment is not None:
         assignment.status = "draft"
         assignment.progress = 0.0
+        assignment.analyzed_at = None
 
     await session.commit()

@@ -2,6 +2,10 @@
 
 Turkce ogrenci odevleri icin gelistirilmis, **local-first** calisan kopya/intihal tespit uygulamasi.
 
+## Dokümantasyon
+
+Yapilandirilmis rehberler ve indeks: [docs/README.md](docs/README.md) (mimari ozeti, ortam degiskenleri ve `~/.kopya-tespit` yollari).
+
 ## Hizli Baslangic
 
 ```bash

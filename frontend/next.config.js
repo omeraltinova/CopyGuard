@@ -6,15 +6,13 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
-  ...(isDev
-    ? {
-        async rewrites() {
-          return [
-            { source: '/api/:path*', destination: 'http://127.0.0.1:8000/api/:path*' },
-          ];
-        },
-      }
-    : {}),
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '500mb',
+    },
+  },
+  // /api/* requests are proxied to FastAPI via app/api/[...path]/route.ts
+  // (no rewrite needed — the route handler streams with no body size limit)
 };
 
 module.exports = nextConfig;

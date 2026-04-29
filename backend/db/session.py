@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from backend.config import DEFAULT_SETTINGS, AppConfig, get_config
 from backend.db.models import Base, Setting
+from backend.json_util import json_loads_dict_default
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -65,7 +66,10 @@ async def seed_default_settings(session: AsyncSession) -> None:
             session.add(Setting(key=key, value=json.dumps(value, ensure_ascii=False)))
         else:
             existing.value = json.dumps(
-                _normalize_setting_value(key, json.loads(existing.value)),
+                _normalize_setting_value(
+                    key,
+                    json_loads_dict_default(existing.value, DEFAULT_SETTINGS[key]),
+                ),
                 ensure_ascii=False,
             )
     await session.commit()
@@ -79,6 +83,10 @@ async def migrate_schema(connection) -> None:
     sub_cols = {
         row[1]
         for row in (await connection.execute(text("PRAGMA table_info(submissions)"))).all()
+    }
+    run_cols = {
+        row[1]
+        for row in (await connection.execute(text("PRAGMA table_info(analysis_runs)"))).all()
     }
 
     if "run_id" not in pair_cols:
@@ -111,6 +119,8 @@ async def migrate_schema(connection) -> None:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN hybrid_score REAL"))
     if "risk_band" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN risk_band VARCHAR(16)"))
+    if "skip_llm" not in run_cols:
+        await connection.execute(text("ALTER TABLE analysis_runs ADD COLUMN skip_llm BOOLEAN DEFAULT 0"))
 
 
 def _normalize_setting_value(key: str, current: dict) -> dict:

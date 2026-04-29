@@ -4,7 +4,7 @@ import asyncio
 import json
 from typing import Any
 
-MAX_EVENT_QUEUE_SIZE = 20
+MAX_EVENT_QUEUE_SIZE = 100
 
 _subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
 

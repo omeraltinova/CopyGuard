@@ -52,7 +52,7 @@ from backend.pipeline.events import (
     subscribe_assignment_events,
     unsubscribe_assignment_events,
 )
-from backend.pipeline.orchestrator import run_analysis, run_analysis_batch
+from backend.pipeline.orchestrator import recover_stale_runs, run_analysis, run_analysis_batch
 
 router = APIRouter(prefix="/api/assignments", tags=["assignments"])
 
@@ -163,6 +163,15 @@ async def upload_submissions(
 
         extracted_items.append((submission_id, filename, file_path, extracted_text))
 
+    if not extracted_items:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Yüklenecek geçerli dosya yok (gizli veya geçici Office dosyaları atlandı).",
+                "code": "no_valid_uploads",
+            },
+        )
+
     uploaded: list[dict] = []
     cleaned_texts = clean_corpus_texts([item[3] for item in extracted_items])
     for (submission_id, filename, file_path, _), extracted_text in zip(
@@ -214,6 +223,7 @@ async def analyze_assignment(
         )
 
     mode = payload.mode if payload else "hybrid"
+    skip_llm = (payload.skip_llm if payload else False) and mode == "hybrid"
     modes = ["hybrid", "full_ai"] if mode == "both" else [mode]
     if "full_ai" in modes:
         raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
@@ -237,6 +247,7 @@ async def analyze_assignment(
             status="queued",
             progress=0.0,
             model=llm_config.model,
+            skip_llm=skip_llm and item == "hybrid",
         )
         for item in modes
     ]
@@ -246,7 +257,7 @@ async def analyze_assignment(
     await session.commit()
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
     if len(runs) == 1:
-        background_tasks.add_task(run_analysis, assignment_id, runs[0].mode, runs[0].id)
+        background_tasks.add_task(run_analysis, assignment_id, runs[0].mode, runs[0].id, skip_llm=skip_llm)
     else:
         background_tasks.add_task(run_analysis_batch, assignment_id, [(run.mode, run.id) for run in runs])
     return {
@@ -255,6 +266,61 @@ async def analyze_assignment(
         "mode": mode,
         "runs": [serialize_analysis_run(run) for run in runs],
     }
+
+
+@router.post("/{assignment_id}/pause")
+async def pause_assignment_analysis(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+    if assignment.status != "analyzing":
+        raise HTTPException(status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"})
+
+    running_run = await session.scalar(
+        select(AnalysisRun)
+        .where(AnalysisRun.assignment_id == assignment_id, AnalysisRun.status == "running")
+        .order_by(AnalysisRun.created_at.desc())
+    )
+    assignment.status = "paused"
+    if running_run:
+        running_run.status = "paused"
+    await session.commit()
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+    return {"status": "paused"}
+
+
+@router.post("/{assignment_id}/resume")
+async def resume_assignment_analysis(
+    assignment_id: str,
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+    if assignment.status != "paused":
+        raise HTTPException(status_code=400, detail={"error": "Analiz duraklatılmış değil.", "code": "not_paused"})
+
+    paused_run = await session.scalar(
+        select(AnalysisRun)
+        .where(AnalysisRun.assignment_id == assignment_id, AnalysisRun.status == "paused")
+        .order_by(AnalysisRun.created_at.desc())
+    )
+    if paused_run is None:
+        raise HTTPException(status_code=400, detail={"error": "Devam edilecek analiz oturumu bulunamadı.", "code": "no_paused_run"})
+
+    assignment.status = "analyzing"
+    paused_run.status = "running"
+    await session.commit()
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+    background_tasks.add_task(
+        run_analysis, assignment_id, paused_run.mode, paused_run.id,
+        skip_llm=bool(paused_run.skip_llm), resuming=True,
+    )
+    return {"status": "analyzing", "run_id": paused_run.id}
 
 
 @router.post("/{assignment_id}/reset-analysis")

@@ -27,6 +27,7 @@ class AssignmentUpdate(BaseModel):
 
 class AnalysisRequest(BaseModel):
     mode: Literal["hybrid", "full_ai", "both"] = "hybrid"
+    skip_llm: bool = False
 
 
 class PairUpdate(BaseModel):

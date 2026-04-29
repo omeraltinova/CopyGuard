@@ -18,6 +18,7 @@ from backend.api.pairs import router as pairs_router
 from backend.api.settings import router as settings_router
 from backend.api.submissions import router as submissions_router
 from backend.db.session import init_database
+from backend.pipeline.orchestrator import recover_stale_runs
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -27,6 +28,7 @@ INDEX_FILE = STATIC_DIR / "index.html"
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await init_database()
+    await recover_stale_runs()
     yield
 
 

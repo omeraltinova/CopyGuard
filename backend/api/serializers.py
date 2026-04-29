@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
 from backend.core.scoring import hybrid_similarity_score, risk_band
 from backend.db.models import AnalysisRun, Assignment, Course, Setting, SimilarityPair, Submission
+from backend.json_util import json_loads_dict_default, json_loads_list_default
 
 
 def iso(value: datetime | None) -> str | None:
@@ -53,8 +53,15 @@ def serialize_submission(submission: Submission) -> dict[str, Any]:
         "uploaded_at": iso(submission.uploaded_at),
         "text_length": len(submission.extracted_text or ""),
         "topic_cluster": submission.topic_cluster,
-        "topic_keywords": json.loads(submission.topic_keywords or "[]"),
+        "topic_keywords": json_loads_list_default(submission.topic_keywords, []),
     }
+
+
+def serialize_submission_detail(submission: Submission) -> dict[str, Any]:
+    """Submission payload for preview/detail views (includes extracted text)."""
+    data = serialize_submission(submission)
+    data["extracted_text"] = submission.extracted_text or ""
+    return data
 
 
 def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
@@ -86,11 +93,11 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
         "llm_category": pair.llm_category,
         "llm_confidence": pair.llm_confidence,
         "llm_explanation": pair.llm_explanation,
-        "matched_spans": json.loads(pair.matched_spans or "[]"),
+        "matched_spans": json_loads_list_default(pair.matched_spans, []),
         "max_section_semantic": pair.max_section_semantic,
         "max_section_ngram": pair.max_section_ngram,
         "max_section_label": pair.max_section_label,
-        "section_breakdown": json.loads(pair.section_breakdown or "[]"),
+        "section_breakdown": json_loads_list_default(pair.section_breakdown, []),
         "hybrid_score": hybrid_score,
         "risk_band": band,
         "reviewed": pair.reviewed,
@@ -115,4 +122,7 @@ def serialize_analysis_run(run: AnalysisRun) -> dict[str, Any]:
 
 
 def serialize_settings(rows: list[Setting]) -> dict[str, Any]:
-    return {row.key: json.loads(row.value) for row in rows}
+    out: dict[str, Any] = {}
+    for row in rows:
+        out[row.key] = json_loads_dict_default(row.value, {})
+    return out

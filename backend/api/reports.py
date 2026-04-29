@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from html import escape
 from io import BytesIO, StringIO
 from typing import Any
@@ -58,8 +59,8 @@ def per_document_summary_csv(submissions: list[dict[str, Any]], pairs: list[dict
 
 
 def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -> str:
-    rows = "\n".join(_pair_row(pair) for pair in pairs)
     title = escape(str(assignment.get("title") or "Ödev Raporu"))
+    report_data = _report_rows_json(pairs)
     script = _report_interactions_script()
     return f"""<!doctype html>
 <html lang="tr">
@@ -77,6 +78,10 @@ def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -
     input, select {{ min-height: 36px; border: 1px solid rgba(29,27,22,.18); border-radius: 8px; background: rgba(255,255,255,.55); color: #1d1b16; padding: 7px 10px; font: inherit; }}
     input:focus, select:focus, button:focus-visible {{ outline: 2px solid rgba(86,98,70,.38); outline-offset: 2px; }}
     .count {{ margin-left: auto; color: rgba(29,27,22,.58); font-size: 12px; }}
+    .pager {{ display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; color: rgba(29,27,22,.64); font-size: 12px; }}
+    .pager button {{ min-height: 34px; border: 1px solid rgba(29,27,22,.16); border-radius: 8px; background: rgba(255,255,255,.42); color: #1d1b16; cursor: pointer; padding: 6px 11px; }}
+    .pager button:disabled {{ cursor: default; opacity: .38; }}
+    .pager .page-size {{ display: inline-flex; align-items: center; gap: 6px; }}
     table {{ width: 100%; border-collapse: collapse; background: rgba(255,255,255,.35); }}
     th, td {{ border-bottom: 1px solid rgba(29,27,22,.12); padding: 10px; text-align: left; vertical-align: top; }}
     th {{ font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #566246; }}
@@ -126,8 +131,23 @@ def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -
         <th><button type="button" class="sort-btn" data-sort="status">Durum <span class="sort-indicator" data-sort-indicator="status">↕</span></button></th>
       </tr>
     </thead>
-    <tbody>{rows or '<tr class="empty-row"><td colspan="5">Raporlanacak çift yok.</td></tr>'}</tbody>
+    <tbody id="pairs-body"><tr class="empty-row"><td colspan="5">Rapor yükleniyor.</td></tr></tbody>
   </table>
+  <div class="pager" aria-label="Rapor sayfalama">
+    <button id="prev-page" type="button">Önceki</button>
+    <span id="page-info"></span>
+    <button id="next-page" type="button">Sonraki</button>
+    <label class="page-size">
+      Satır
+      <select id="page-size">
+        <option value="100">100</option>
+        <option value="250" selected>250</option>
+        <option value="500">500</option>
+        <option value="1000">1000</option>
+      </select>
+    </label>
+  </div>
+  <script type="application/json" id="report-data">{report_data}</script>
   {script}
 </body>
 </html>"""
@@ -161,12 +181,11 @@ def pair_html_report(pair: dict[str, Any], text_a: str, text_b: str) -> str:
 </html>"""
 
 
-def _pair_row(pair: dict[str, Any]) -> str:
+def _report_row_payload(pair: dict[str, Any]) -> dict[str, Any]:
     band = str(pair.get("risk_band") or "low")
     raw_score = _numeric_value(pair.get("hybrid_score"))
     score = _pct(pair.get("hybrid_score"))
     raw_names = f"{pair.get('submission_a_name') or 'A'} ↔ {pair.get('submission_b_name') or 'B'}"
-    names = escape(raw_names)
     scores = " · ".join(
         item
         for item in (
@@ -180,21 +199,33 @@ def _pair_row(pair: dict[str, Any]) -> str:
         if item
     )
     raw_ai = str(pair.get("llm_category") or "-")
-    ai = escape(raw_ai)
     status = []
     if pair.get("flagged"):
         status.append("Flagli")
     if pair.get("reviewed"):
         status.append("İncelendi")
     status_text = ", ".join(status) or "-"
-    return f"""
-      <tr data-risk="{escape(band, quote=True)}" data-score="{raw_score:.6f}" data-pair="{escape(raw_names, quote=True)}" data-ai="{escape(raw_ai, quote=True)}" data-flagged="{str(bool(pair.get('flagged'))).lower()}" data-reviewed="{str(bool(pair.get('reviewed'))).lower()}" data-status="{escape(status_text, quote=True)}">
-        <td class="risk-{escape(band)}">{escape(_risk_label(band))} {score}</td>
-        <td>{names}</td>
-        <td class="muted">{escape(scores)}</td>
-        <td>{ai}</td>
-        <td>{escape(status_text)}</td>
-      </tr>"""
+    return {
+        "risk": band,
+        "riskLabel": _risk_label(band),
+        "score": raw_score,
+        "scoreLabel": score,
+        "pair": raw_names,
+        "scores": scores,
+        "ai": raw_ai,
+        "flagged": bool(pair.get("flagged")),
+        "reviewed": bool(pair.get("reviewed")),
+        "status": status_text,
+    }
+
+
+def _report_rows_json(pairs: list[dict[str, Any]]) -> str:
+    raw = json.dumps(
+        [_report_row_payload(pair) for pair in pairs],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return raw.translate(str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u0026"}))
 
 
 def _numeric_value(value: Any) -> float:
@@ -203,29 +234,39 @@ def _numeric_value(value: Any) -> float:
 
 def _report_interactions_script() -> str:
     return """<script type="module">
-const table = document.getElementById('pairs-table');
-const tbody = table?.querySelector('tbody');
+const tbody = document.getElementById('pairs-body');
+const dataElement = document.getElementById('report-data');
 const searchInput = document.getElementById('pair-search');
 const riskFilter = document.getElementById('risk-filter');
 const statusFilter = document.getElementById('status-filter');
 const visibleCount = document.getElementById('visible-count');
+const pageInfo = document.getElementById('page-info');
+const prevPage = document.getElementById('prev-page');
+const nextPage = document.getElementById('next-page');
+const pageSizeSelect = document.getElementById('page-size');
 const riskRank = { low: 1, medium: 2, high: 3 };
 const collator = new Intl.Collator('tr-TR', { numeric: true, sensitivity: 'base' });
-const records = Array.from(tbody?.querySelectorAll('tr[data-risk]') ?? []).map((row, index) => ({
-  row,
+const records = JSON.parse(dataElement?.textContent || '[]').map((record, index) => ({
   index,
-  risk: row.dataset.risk || '',
-  riskRank: riskRank[row.dataset.risk] ?? 0,
-  score: Number(row.dataset.score || 0),
-  pair: row.dataset.pair || '',
-  pairSearch: (row.dataset.pair || '').toLocaleLowerCase('tr-TR'),
-  ai: row.dataset.ai || '',
-  status: row.dataset.status || '',
-  flagged: row.dataset.flagged === 'true',
-  reviewed: row.dataset.reviewed === 'true',
+  risk: String(record.risk || ''),
+  riskLabel: String(record.riskLabel || record.risk || ''),
+  riskRank: riskRank[record.risk] ?? 0,
+  score: Number(record.score || 0),
+  scoreLabel: String(record.scoreLabel || '-'),
+  pair: String(record.pair || ''),
+  pairSearch: String(record.pair || '').toLocaleLowerCase('tr-TR'),
+  scores: String(record.scores || ''),
+  ai: String(record.ai || '-'),
+  status: String(record.status || '-'),
+  flagged: Boolean(record.flagged),
+  reviewed: Boolean(record.reviewed),
 }));
-let orderedRecords = records.slice();
+const sortCache = new Map();
+let orderedRecords = [];
+let filteredRecords = [];
 let sortState = { key: 'score', dir: 'desc' };
+let currentPage = 1;
+let pageSize = Number(pageSizeSelect?.value || 250);
 let filterFrame = 0;
 
 function rowValue(record, key) {
@@ -257,10 +298,59 @@ function matchesStatus(record, status) {
 }
 
 function sortRows() {
-  orderedRecords = records.slice().sort(compareRows);
+  const cacheKey = `${sortState.key}:${sortState.dir}`;
+  if (!sortCache.has(cacheKey)) {
+    sortCache.set(cacheKey, records.slice().sort(compareRows));
+  }
+  orderedRecords = sortCache.get(cacheKey);
+}
+
+function createCell(text, className = '') {
+  const cell = document.createElement('td');
+  if (className) cell.className = className;
+  cell.textContent = text;
+  return cell;
+}
+
+function createRow(record) {
+  const row = document.createElement('tr');
+  row.appendChild(createCell(`${record.riskLabel} ${record.scoreLabel}`, `risk-${record.risk}`));
+  row.appendChild(createCell(record.pair));
+  row.appendChild(createCell(record.scores, 'muted'));
+  row.appendChild(createCell(record.ai));
+  row.appendChild(createCell(record.status));
+  return row;
+}
+
+function renderPage() {
+  const total = filteredRecords.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  currentPage = Math.min(Math.max(1, currentPage), pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const end = Math.min(start + pageSize, total);
   const fragment = document.createDocumentFragment();
-  orderedRecords.forEach(record => fragment.appendChild(record.row));
-  tbody?.appendChild(fragment);
+
+  if (!total) {
+    const row = document.createElement('tr');
+    const cell = createCell('Raporlanacak çift yok.');
+    cell.colSpan = 5;
+    row.appendChild(cell);
+    fragment.appendChild(row);
+  } else {
+    for (let index = start; index < end; index += 1) {
+      fragment.appendChild(createRow(filteredRecords[index]));
+    }
+  }
+
+  tbody?.replaceChildren(fragment);
+  if (visibleCount) {
+    visibleCount.textContent = total
+      ? `Gösterilen: ${start + 1}-${end}/${total} · Toplam ${records.length}`
+      : `Gösterilen: 0/${records.length}`;
+  }
+  if (pageInfo) pageInfo.textContent = `${currentPage}/${pageCount}`;
+  if (prevPage) prevPage.disabled = currentPage <= 1;
+  if (nextPage) nextPage.disabled = currentPage >= pageCount;
 }
 
 function updateSortIndicators() {
@@ -271,21 +361,17 @@ function updateSortIndicators() {
   });
 }
 
-function applyReportControls() {
+function applyReportControls(resetPage = true) {
+  if (resetPage) currentPage = 1;
   const query = (searchInput?.value || '').trim().toLocaleLowerCase('tr-TR');
   const risk = riskFilter?.value || '';
   const status = statusFilter?.value || '';
-  let visible = 0;
-
-  orderedRecords.forEach(record => {
-    const show = (!query || record.pairSearch.includes(query))
+  filteredRecords = orderedRecords.filter(record => (
+    (!query || record.pairSearch.includes(query))
       && (!risk || record.risk === risk)
-      && matchesStatus(record, status);
-    record.row.hidden = !show;
-    if (show) visible += 1;
-  });
-
-  if (visibleCount) visibleCount.textContent = `Gösterilen: ${visible}/${records.length}`;
+      && matchesStatus(record, status)
+  ));
+  renderPage();
   updateSortIndicators();
 }
 
@@ -312,6 +398,20 @@ document.querySelectorAll('[data-sort]').forEach(button => {
 [searchInput, riskFilter, statusFilter].forEach(control => {
   control?.addEventListener('input', scheduleFilter);
   control?.addEventListener('change', scheduleFilter);
+});
+
+prevPage?.addEventListener('click', () => {
+  currentPage -= 1;
+  renderPage();
+});
+nextPage?.addEventListener('click', () => {
+  currentPage += 1;
+  renderPage();
+});
+pageSizeSelect?.addEventListener('change', () => {
+  pageSize = Number(pageSizeSelect.value || 250);
+  currentPage = 1;
+  renderPage();
 });
 
 sortRows();

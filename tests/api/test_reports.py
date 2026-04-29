@@ -43,8 +43,8 @@ def test_pairs_html_report_escapes_content() -> None:
     )
 
     assert "&lt;Ödev&gt;" in html
-    assert "A&lt;script&gt;" in html
-    assert "<script>" not in html
+    assert "A<script>" not in html
+    assert "A\\u003cscript\\u003e" in html
 
 
 def test_pairs_html_report_includes_filters_and_sort_metadata() -> None:
@@ -63,11 +63,14 @@ def test_pairs_html_report_includes_filters_and_sort_metadata() -> None:
     )
 
     assert 'id="risk-filter"' in html
+    assert 'id="report-data"' in html
+    assert 'id="page-size"' in html
     assert 'data-sort="risk"' in html
     assert 'data-sort="score"' in html
-    assert 'data-risk="high"' in html
-    assert 'data-score="0.820000"' in html
-    assert 'data-flagged="true"' in html
+    assert '"risk":"high"' in html
+    assert '"score":0.82' in html
+    assert '"flagged":true' in html
+    assert "replaceChildren" in html
 
 
 def test_semantic_heatmap_svg_contains_svg_and_labels() -> None:

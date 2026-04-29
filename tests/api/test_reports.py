@@ -47,6 +47,29 @@ def test_pairs_html_report_escapes_content() -> None:
     assert "<script>" not in html
 
 
+def test_pairs_html_report_includes_filters_and_sort_metadata() -> None:
+    html = pairs_html_report(
+        {"title": "Ödev"},
+        [
+            {
+                "risk_band": "high",
+                "hybrid_score": 0.82,
+                "submission_a_name": "Ayşe",
+                "submission_b_name": "Mehmet",
+                "flagged": True,
+                "reviewed": False,
+            }
+        ],
+    )
+
+    assert 'id="risk-filter"' in html
+    assert 'data-sort="risk"' in html
+    assert 'data-sort="score"' in html
+    assert 'data-risk="high"' in html
+    assert 'data-score="0.820000"' in html
+    assert 'data-flagged="true"' in html
+
+
 def test_semantic_heatmap_svg_contains_svg_and_labels() -> None:
     svg = semantic_heatmap_svg(
         [

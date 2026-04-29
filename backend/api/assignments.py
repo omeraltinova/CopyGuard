@@ -699,9 +699,10 @@ async def assignment_semantic_heatmap_png(
 @router.get("/{assignment_id}/visuals/topic-distribution.svg")
 async def assignment_topic_distribution(
     assignment_id: str,
+    run_id: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    assignment, _ = await _assignment_report_data(session, assignment_id, run_id)
     svg = topic_distribution_svg(
         [serialize_submission(submission) for submission in assignment.submissions]
     )
@@ -711,9 +712,10 @@ async def assignment_topic_distribution(
 @router.get("/{assignment_id}/visuals/topic-distribution.png")
 async def assignment_topic_distribution_png(
     assignment_id: str,
+    run_id: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    assignment, _ = await _assignment_report_data(session, assignment_id, run_id)
     png = topic_distribution_png(
         [serialize_submission(submission) for submission in assignment.submissions]
     )
@@ -723,9 +725,10 @@ async def assignment_topic_distribution_png(
 @router.get("/{assignment_id}/visuals/cluster-plot.svg")
 async def assignment_cluster_plot(
     assignment_id: str,
+    run_id: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    assignment, _ = await _assignment_report_data(session, assignment_id, run_id)
     svg = cluster_plot_svg(
         [serialize_submission(submission) for submission in assignment.submissions]
     )
@@ -749,9 +752,10 @@ async def assignment_cluster_plot_png(
 @router.get("/{assignment_id}/visuals/dendrogram.svg")
 async def assignment_dendrogram(
     assignment_id: str,
+    run_id: str | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
-    assignment, _ = await _assignment_report_data(session, assignment_id, None)
+    assignment, _ = await _assignment_report_data(session, assignment_id, run_id)
     svg = dendrogram_svg(
         [serialize_submission(submission) for submission in assignment.submissions]
     )

@@ -60,6 +60,7 @@ def per_document_summary_csv(submissions: list[dict[str, Any]], pairs: list[dict
 def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -> str:
     rows = "\n".join(_pair_row(pair) for pair in pairs)
     title = escape(str(assignment.get("title") or "Ödev Raporu"))
+    script = _report_interactions_script()
     return f"""<!doctype html>
 <html lang="tr">
 <head>
@@ -70,9 +71,17 @@ def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -
     body {{ font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 32px; color: #1d1b16; background: #f4efe4; }}
     h1 {{ margin: 0 0 8px; }}
     .meta {{ color: rgba(29,27,22,.65); margin-bottom: 24px; }}
+    .toolbar {{ display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 0 0 16px; padding: 12px; border: 1px solid rgba(29,27,22,.12); background: rgba(255,255,255,.28); border-radius: 10px; }}
+    .control {{ display: grid; gap: 4px; min-width: 160px; }}
+    .control span {{ color: rgba(29,27,22,.58); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }}
+    input, select {{ min-height: 36px; border: 1px solid rgba(29,27,22,.18); border-radius: 8px; background: rgba(255,255,255,.55); color: #1d1b16; padding: 7px 10px; font: inherit; }}
+    input:focus, select:focus, button:focus-visible {{ outline: 2px solid rgba(86,98,70,.38); outline-offset: 2px; }}
+    .count {{ margin-left: auto; color: rgba(29,27,22,.58); font-size: 12px; }}
     table {{ width: 100%; border-collapse: collapse; background: rgba(255,255,255,.35); }}
     th, td {{ border-bottom: 1px solid rgba(29,27,22,.12); padding: 10px; text-align: left; vertical-align: top; }}
     th {{ font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #566246; }}
+    .sort-btn {{ display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-weight: 800; letter-spacing: inherit; padding: 0; text-transform: inherit; }}
+    .sort-indicator {{ min-width: 1em; color: rgba(86,98,70,.55); }}
     .risk-high {{ color: #b8542f; font-weight: 700; }}
     .risk-medium {{ color: #8a641c; font-weight: 700; }}
     .risk-low {{ color: #566246; font-weight: 700; }}
@@ -82,12 +91,44 @@ def pairs_html_report(assignment: dict[str, Any], pairs: list[dict[str, Any]]) -
 <body>
   <h1>{title}</h1>
   <div class="meta">Toplam çift: {len(pairs)} · Rapor yerel olarak üretildi.</div>
-  <table>
+  <div class="toolbar" aria-label="Rapor filtreleri">
+    <label class="control">
+      <span>Çift ara</span>
+      <input id="pair-search" type="search" placeholder="Öğrenci veya dosya adı" autocomplete="off" />
+    </label>
+    <label class="control">
+      <span>Risk</span>
+      <select id="risk-filter">
+        <option value="">Tüm riskler</option>
+        <option value="high">Yüksek</option>
+        <option value="medium">Orta</option>
+        <option value="low">Düşük</option>
+      </select>
+    </label>
+    <label class="control">
+      <span>Durum</span>
+      <select id="status-filter">
+        <option value="">Tüm durumlar</option>
+        <option value="flagged">Flagli</option>
+        <option value="reviewed">İncelendi</option>
+        <option value="unreviewed">İncelenmedi</option>
+      </select>
+    </label>
+    <span id="visible-count" class="count"></span>
+  </div>
+  <table id="pairs-table">
     <thead>
-      <tr><th>Risk</th><th>Çift</th><th>Skorlar</th><th>AI Yorumu</th><th>Durum</th></tr>
+      <tr>
+        <th><button type="button" class="sort-btn" data-sort="risk">Risk <span class="sort-indicator" data-sort-indicator="risk">↕</span></button></th>
+        <th><button type="button" class="sort-btn" data-sort="pair">Çift <span class="sort-indicator" data-sort-indicator="pair">↕</span></button></th>
+        <th><button type="button" class="sort-btn" data-sort="score">Skorlar <span class="sort-indicator" data-sort-indicator="score">↕</span></button></th>
+        <th><button type="button" class="sort-btn" data-sort="ai">AI Yorumu <span class="sort-indicator" data-sort-indicator="ai">↕</span></button></th>
+        <th><button type="button" class="sort-btn" data-sort="status">Durum <span class="sort-indicator" data-sort-indicator="status">↕</span></button></th>
+      </tr>
     </thead>
-    <tbody>{rows or '<tr><td colspan="5">Raporlanacak çift yok.</td></tr>'}</tbody>
+    <tbody>{rows or '<tr class="empty-row"><td colspan="5">Raporlanacak çift yok.</td></tr>'}</tbody>
   </table>
+  {script}
 </body>
 </html>"""
 
@@ -122,8 +163,10 @@ def pair_html_report(pair: dict[str, Any], text_a: str, text_b: str) -> str:
 
 def _pair_row(pair: dict[str, Any]) -> str:
     band = str(pair.get("risk_band") or "low")
+    raw_score = _numeric_value(pair.get("hybrid_score"))
     score = _pct(pair.get("hybrid_score"))
-    names = f"{escape(str(pair.get('submission_a_name') or 'A'))} ↔ {escape(str(pair.get('submission_b_name') or 'B'))}"
+    raw_names = f"{pair.get('submission_a_name') or 'A'} ↔ {pair.get('submission_b_name') or 'B'}"
+    names = escape(raw_names)
     scores = " · ".join(
         item
         for item in (
@@ -136,20 +179,144 @@ def _pair_row(pair: dict[str, Any]) -> str:
         )
         if item
     )
-    ai = escape(str(pair.get("llm_category") or "-"))
+    raw_ai = str(pair.get("llm_category") or "-")
+    ai = escape(raw_ai)
     status = []
     if pair.get("flagged"):
         status.append("Flagli")
     if pair.get("reviewed"):
         status.append("İncelendi")
+    status_text = ", ".join(status) or "-"
     return f"""
-      <tr>
+      <tr data-risk="{escape(band, quote=True)}" data-score="{raw_score:.6f}" data-pair="{escape(raw_names, quote=True)}" data-ai="{escape(raw_ai, quote=True)}" data-flagged="{str(bool(pair.get('flagged'))).lower()}" data-reviewed="{str(bool(pair.get('reviewed'))).lower()}" data-status="{escape(status_text, quote=True)}">
         <td class="risk-{escape(band)}">{escape(_risk_label(band))} {score}</td>
         <td>{names}</td>
         <td class="muted">{escape(scores)}</td>
         <td>{ai}</td>
-        <td>{escape(', '.join(status) or '-')}</td>
+        <td>{escape(status_text)}</td>
       </tr>"""
+
+
+def _numeric_value(value: Any) -> float:
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
+def _report_interactions_script() -> str:
+    return """<script type="module">
+const table = document.getElementById('pairs-table');
+const tbody = table?.querySelector('tbody');
+const searchInput = document.getElementById('pair-search');
+const riskFilter = document.getElementById('risk-filter');
+const statusFilter = document.getElementById('status-filter');
+const visibleCount = document.getElementById('visible-count');
+const riskRank = { low: 1, medium: 2, high: 3 };
+const collator = new Intl.Collator('tr-TR', { numeric: true, sensitivity: 'base' });
+const records = Array.from(tbody?.querySelectorAll('tr[data-risk]') ?? []).map((row, index) => ({
+  row,
+  index,
+  risk: row.dataset.risk || '',
+  riskRank: riskRank[row.dataset.risk] ?? 0,
+  score: Number(row.dataset.score || 0),
+  pair: row.dataset.pair || '',
+  pairSearch: (row.dataset.pair || '').toLocaleLowerCase('tr-TR'),
+  ai: row.dataset.ai || '',
+  status: row.dataset.status || '',
+  flagged: row.dataset.flagged === 'true',
+  reviewed: row.dataset.reviewed === 'true',
+}));
+let orderedRecords = records.slice();
+let sortState = { key: 'score', dir: 'desc' };
+let filterFrame = 0;
+
+function rowValue(record, key) {
+  if (key === 'risk') return record.riskRank;
+  if (key === 'score') return record.score;
+  if (key === 'pair') return record.pair;
+  if (key === 'ai') return record.ai;
+  if (key === 'status') return record.status;
+  return '';
+}
+
+function compareRows(left, right) {
+  const a = rowValue(left, sortState.key);
+  const b = rowValue(right, sortState.key);
+  if (typeof a === 'number' && typeof b === 'number') {
+    const result = a - b || left.index - right.index;
+    return sortState.dir === 'asc' ? result : -result;
+  }
+  const result = collator.compare(String(a), String(b)) || left.index - right.index;
+  return sortState.dir === 'asc' ? result : -result;
+}
+
+function matchesStatus(record, status) {
+  if (!status) return true;
+  if (status === 'flagged') return record.flagged;
+  if (status === 'reviewed') return record.reviewed;
+  if (status === 'unreviewed') return !record.reviewed;
+  return true;
+}
+
+function sortRows() {
+  orderedRecords = records.slice().sort(compareRows);
+  const fragment = document.createDocumentFragment();
+  orderedRecords.forEach(record => fragment.appendChild(record.row));
+  tbody?.appendChild(fragment);
+}
+
+function updateSortIndicators() {
+  document.querySelectorAll('[data-sort-indicator]').forEach(indicator => {
+    indicator.textContent = indicator.dataset.sortIndicator === sortState.key
+      ? (sortState.dir === 'asc' ? '↑' : '↓')
+      : '↕';
+  });
+}
+
+function applyReportControls() {
+  const query = (searchInput?.value || '').trim().toLocaleLowerCase('tr-TR');
+  const risk = riskFilter?.value || '';
+  const status = statusFilter?.value || '';
+  let visible = 0;
+
+  orderedRecords.forEach(record => {
+    const show = (!query || record.pairSearch.includes(query))
+      && (!risk || record.risk === risk)
+      && matchesStatus(record, status);
+    record.row.hidden = !show;
+    if (show) visible += 1;
+  });
+
+  if (visibleCount) visibleCount.textContent = `Gösterilen: ${visible}/${records.length}`;
+  updateSortIndicators();
+}
+
+function scheduleFilter() {
+  if (filterFrame) cancelAnimationFrame(filterFrame);
+  filterFrame = requestAnimationFrame(() => {
+    filterFrame = 0;
+    applyReportControls();
+  });
+}
+
+document.querySelectorAll('[data-sort]').forEach(button => {
+  button.addEventListener('click', () => {
+    const key = button.dataset.sort || 'score';
+    const defaultDir = key === 'pair' || key === 'ai' || key === 'status' ? 'asc' : 'desc';
+    sortState = sortState.key === key
+      ? { key, dir: sortState.dir === 'asc' ? 'desc' : 'asc' }
+      : { key, dir: defaultDir };
+    sortRows();
+    applyReportControls();
+  });
+});
+
+[searchInput, riskFilter, statusFilter].forEach(control => {
+  control?.addEventListener('input', scheduleFilter);
+  control?.addEventListener('change', scheduleFilter);
+});
+
+sortRows();
+applyReportControls();
+</script>"""
 
 
 def _top_neighbors(student_name: str, pairs: list[dict[str, Any]], limit: int = 5) -> list[str]:
@@ -221,23 +388,36 @@ def semantic_heatmap_svg(submissions: list[dict[str, Any]], pairs: list[dict[str
         right = id_to_index.get(str(pair.get("submission_b_id")))
         if left is None or right is None:
             continue
-        value = pair.get("document_semantic_score") or pair.get("embedding_score") or pair.get("hybrid_score") or 0.0
+        value = (
+            pair.get("document_semantic_score")
+            or pair.get("embedding_score")
+            or pair.get("hybrid_score")
+            or 0.0
+        )
         matrix[left][right] = matrix[right][left] = float(value)
 
     cells = []
     labels = []
     for i, name in enumerate(names):
         y = top + i * cell + cell / 2 + 4
-        labels.append(f'<text x="{label_w - 10}" y="{y:.1f}" text-anchor="end" font-size="11" fill="#1d1b16">{escape(name)}</text>')
+        labels.append(
+            f'<text x="{label_w - 10}" y="{y:.1f}" text-anchor="end" font-size="11" fill="#1d1b16">{escape(name)}</text>'
+        )
         top_x = label_w + i * cell + cell / 2
-        labels.append(f'<text x="{top_x:.1f}" y="{top - 16}" text-anchor="start" font-size="10" fill="#1d1b16" transform="rotate(-55 {top_x:.1f} {top - 16})">{escape(name)}</text>')
+        labels.append(
+            f'<text x="{top_x:.1f}" y="{top - 16}" text-anchor="start" font-size="10" fill="#1d1b16" transform="rotate(-55 {top_x:.1f} {top - 16})">{escape(name)}</text>'
+        )
         for j in range(size):
             value = max(0.0, min(1.0, matrix[i][j]))
             fill = _heat_color(value)
             x = label_w + j * cell
             y0 = top + i * cell
-            cells.append(f'<rect x="{x}" y="{y0}" width="{cell - 2}" height="{cell - 2}" fill="{fill}" rx="4" />')
-            cells.append(f'<text x="{x + cell / 2:.1f}" y="{y0 + cell / 2 + 4:.1f}" text-anchor="middle" font-size="9" fill="#1d1b16">{round(value * 100)}</text>')
+            cells.append(
+                f'<rect x="{x}" y="{y0}" width="{cell - 2}" height="{cell - 2}" fill="{fill}" rx="4" />'
+            )
+            cells.append(
+                f'<text x="{x + cell / 2:.1f}" y="{y0 + cell / 2 + 4:.1f}" text-anchor="middle" font-size="9" fill="#1d1b16">{round(value * 100)}</text>'
+            )
 
     return _svg(width, height, "Semantic Heatmap", "".join(labels + cells))
 
@@ -268,11 +448,19 @@ def topic_distribution_svg(submissions: list[dict[str, Any]]) -> str:
         w = int(bar_w * (count / max_count))
         label = f"Konu {cluster + 1}"
         kw = _short_label(", ".join(keywords.get(cluster, [])[:4]), 58)
-        parts.append(f'<text x="24" y="{y + 17}" font-size="12" fill="#1d1b16">{escape(label)}</text>')
-        parts.append(f'<rect x="110" y="{y}" width="{w}" height="22" rx="5" fill="#566246" opacity="0.82" />')
-        parts.append(f'<text x="{min(118 + w, width - 82)}" y="{y + 16}" font-size="11" fill="#1d1b16">{count} belge</text>')
+        parts.append(
+            f'<text x="24" y="{y + 17}" font-size="12" fill="#1d1b16">{escape(label)}</text>'
+        )
+        parts.append(
+            f'<rect x="110" y="{y}" width="{w}" height="22" rx="5" fill="#566246" opacity="0.82" />'
+        )
+        parts.append(
+            f'<text x="{min(118 + w, width - 82)}" y="{y + 16}" font-size="11" fill="#1d1b16">{count} belge</text>'
+        )
         if kw:
-            parts.append(f'<text x="110" y="{y + 33}" font-size="10" fill="rgba(29,27,22,.62)">{escape(kw)}</text>')
+            parts.append(
+                f'<text x="110" y="{y + 33}" font-size="10" fill="rgba(29,27,22,.62)">{escape(kw)}</text>'
+            )
     return _svg(width, height, "Konu Dağılımı", "".join(parts))
 
 
@@ -288,13 +476,19 @@ def cluster_plot_svg(submissions: list[dict[str, Any]]) -> str:
     parts = []
     for col, (cluster, items) in enumerate(sorted(grouped.items())):
         x = 54 + col * col_w
-        parts.append(f'<text x="{x + 18}" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="#566246">Konu {cluster + 1}</text>')
+        parts.append(
+            f'<text x="{x + 18}" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="#566246">Konu {cluster + 1}</text>'
+        )
         for row, sub in enumerate(items):
             y = 92 + row * 54
             label = _short_label(str(sub.get("student_name") or sub.get("filename") or row + 1), 20)
             parts.append(f'<circle cx="{x + 18}" cy="{y}" r="16" fill="#b8542f" opacity="0.82" />')
-            parts.append(f'<text x="{x + 18}" y="{y + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#f4efe4">{escape(label[:1].upper())}</text>')
-            parts.append(f'<text x="{x + 42}" y="{y + 4}" font-size="11" fill="#1d1b16">{escape(label)}</text>')
+            parts.append(
+                f'<text x="{x + 18}" y="{y + 4}" text-anchor="middle" font-size="10" font-weight="700" fill="#f4efe4">{escape(label[:1].upper())}</text>'
+            )
+            parts.append(
+                f'<text x="{x + 42}" y="{y + 4}" font-size="11" fill="#1d1b16">{escape(label)}</text>'
+            )
     return _svg(width, height, "Cluster Plot", "".join(parts))
 
 
@@ -318,21 +512,35 @@ def dendrogram_svg(submissions: list[dict[str, Any]]) -> str:
         for sub in items:
             y = y_cursor
             label = _short_label(str(sub.get("student_name") or sub.get("filename") or y), 42)
-            parts.append(f'<line x1="{cluster_x}" y1="{y}" x2="{doc_x}" y2="{y}" stroke="#c89b3c" stroke-width="2" />')
+            parts.append(
+                f'<line x1="{cluster_x}" y1="{y}" x2="{doc_x}" y2="{y}" stroke="#c89b3c" stroke-width="2" />'
+            )
             parts.append(f'<circle cx="{doc_x}" cy="{y}" r="4" fill="#b8542f" />')
-            parts.append(f'<text x="{doc_x + 14}" y="{y + 4}" font-size="11" fill="#1d1b16">{escape(label)}</text>')
+            parts.append(
+                f'<text x="{doc_x + 14}" y="{y + 4}" font-size="11" fill="#1d1b16">{escape(label)}</text>'
+            )
             y_cursor += row_h
         end_y = y_cursor - row_h
         mid_y = (start_y + end_y) / 2
         cluster_midpoints.append(mid_y)
-        parts.append(f'<line x1="{cluster_x}" y1="{start_y}" x2="{cluster_x}" y2="{end_y}" stroke="#566246" stroke-width="2" />')
-        parts.append(f'<line x1="{root_x}" y1="{mid_y}" x2="{cluster_x}" y2="{mid_y}" stroke="#566246" stroke-width="2" />')
-        parts.append(f'<text x="{cluster_x + 8}" y="{mid_y - 7}" font-size="11" font-weight="700" fill="#566246">Konu {cluster + 1}</text>')
+        parts.append(
+            f'<line x1="{cluster_x}" y1="{start_y}" x2="{cluster_x}" y2="{end_y}" stroke="#566246" stroke-width="2" />'
+        )
+        parts.append(
+            f'<line x1="{root_x}" y1="{mid_y}" x2="{cluster_x}" y2="{mid_y}" stroke="#566246" stroke-width="2" />'
+        )
+        parts.append(
+            f'<text x="{cluster_x + 8}" y="{mid_y - 7}" font-size="11" font-weight="700" fill="#566246">Konu {cluster + 1}</text>'
+        )
         y_cursor += 18
 
     if cluster_midpoints:
-        parts.append(f'<line x1="{root_x}" y1="{min(cluster_midpoints)}" x2="{root_x}" y2="{max(cluster_midpoints)}" stroke="#1d1b16" stroke-width="2" />')
-        parts.append(f'<circle cx="{root_x}" cy="{sum(cluster_midpoints) / len(cluster_midpoints):.1f}" r="5" fill="#1d1b16" />')
+        parts.append(
+            f'<line x1="{root_x}" y1="{min(cluster_midpoints)}" x2="{root_x}" y2="{max(cluster_midpoints)}" stroke="#1d1b16" stroke-width="2" />'
+        )
+        parts.append(
+            f'<circle cx="{root_x}" cy="{sum(cluster_midpoints) / len(cluster_midpoints):.1f}" r="5" fill="#1d1b16" />'
+        )
     return _svg(width, height, "Dendrogram", "".join(parts))
 
 
@@ -366,9 +574,14 @@ def cluster_plot_png(submissions: list[dict[str, Any]], pairs: list[dict[str, An
         coords = PCA(n_components=2).fit_transform(matrix)
     else:
         coords = [[0.0, 0.0]]
-    clusters = [sub.get("topic_cluster") if isinstance(sub.get("topic_cluster"), int) else 0 for sub in submissions]
+    clusters = [
+        sub.get("topic_cluster") if isinstance(sub.get("topic_cluster"), int) else 0
+        for sub in submissions
+    ]
     fig, ax = _plt().subplots(figsize=(7, 5))
-    scatter = ax.scatter([p[0] for p in coords], [p[1] for p in coords], c=clusters, cmap="tab10", s=80)
+    scatter = ax.scatter(
+        [p[0] for p in coords], [p[1] for p in coords], c=clusters, cmap="tab10", s=80
+    )
     for (x, y), label in zip(coords, labels, strict=False):
         ax.annotate(label, (x, y), xytext=(5, 5), textcoords="offset points", fontsize=8)
     ax.set_title("Cluster Plot")
@@ -397,7 +610,10 @@ def dendrogram_png(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]
 def _similarity_matrix(submissions: list[dict[str, Any]], pairs: list[dict[str, Any]]):
     import numpy as np
 
-    labels = [str(sub.get("student_name") or sub.get("filename") or index + 1) for index, sub in enumerate(submissions)]
+    labels = [
+        str(sub.get("student_name") or sub.get("filename") or index + 1)
+        for index, sub in enumerate(submissions)
+    ]
     ids = {str(sub.get("id")): index for index, sub in enumerate(submissions)}
     matrix = np.eye(len(submissions), dtype=float)
     for pair in pairs:
@@ -405,7 +621,12 @@ def _similarity_matrix(submissions: list[dict[str, Any]], pairs: list[dict[str, 
         right = ids.get(str(pair.get("submission_b_id")))
         if left is None or right is None:
             continue
-        score = pair.get("document_semantic_score") or pair.get("embedding_score") or pair.get("hybrid_score") or 0.0
+        score = (
+            pair.get("document_semantic_score")
+            or pair.get("embedding_score")
+            or pair.get("hybrid_score")
+            or 0.0
+        )
         matrix[left, right] = matrix[right, left] = float(score)
     return matrix, labels
 
@@ -427,7 +648,9 @@ def _figure_png(fig) -> bytes:
     return buffer.getvalue()
 
 
-def _group_submissions_by_cluster(submissions: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+def _group_submissions_by_cluster(
+    submissions: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
     grouped: dict[int, list[dict[str, Any]]] = {}
     for sub in submissions:
         cluster = sub.get("topic_cluster")
@@ -437,11 +660,11 @@ def _group_submissions_by_cluster(submissions: list[dict[str, Any]]) -> dict[int
 
 
 def _svg(width: int, height: int, title: str, body: str) -> str:
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
   <rect width="100%" height="100%" fill="#f4efe4" />
   <text x="{width / 2:.1f}" y="30" text-anchor="middle" font-size="18" font-weight="700" fill="#1d1b16">{escape(title)}</text>
   {body}
-</svg>'''
+</svg>"""
 
 
 def _center_text(width: int, y: int, value: str) -> str:

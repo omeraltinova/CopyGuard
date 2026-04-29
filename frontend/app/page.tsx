@@ -494,11 +494,7 @@ export default function Home() {
   }
   async function selectRun(runId: string) {
     if (!selectedAssignmentId) return;
-    if (runId === selectedRunId) {
-      setSelectedRunId('');
-      setPairs([]);
-      return;
-    }
+    if (runId === selectedRunId) return;
     setSelectedRunId(runId);
     setSelectedPair(null);
     await refreshPairs(selectedAssignmentId, runId);
@@ -872,7 +868,12 @@ export default function Home() {
                       )}
                     </div>
                     {runs.length > 0 && (
-                      <ReportCenter assignmentId={assignment.id} selectedRunId={selectedRunId} />
+                      <ReportCenter
+                        assignmentId={assignment.id}
+                        runs={runs}
+                        selectedRunId={selectedRunId}
+                        onSelectRun={runId => void selectRun(runId)}
+                      />
                     )}
                     <div className="rounded border border-ink/10 bg-parchment/25 dark:border-text-primary-dark/10 dark:bg-panel-dark/25">
                       {(assignment.submissions ?? []).length > 0 && (
@@ -1082,8 +1083,20 @@ export default function Home() {
   );
 }
 
-function ReportCenter({ assignmentId, selectedRunId }: { assignmentId: string; selectedRunId: string }) {
-  const runQuery = selectedRunId ? `?run_id=${selectedRunId}` : '';
+function ReportCenter({
+  assignmentId,
+  runs,
+  selectedRunId,
+  onSelectRun,
+}: {
+  assignmentId: string;
+  runs: AnalysisRun[];
+  selectedRunId: string;
+  onSelectRun: (runId: string) => void;
+}) {
+  const effectiveRunId = selectedRunId || runs[0]?.id || '';
+  const selectedRun = runs.find(run => run.id === effectiveRunId) ?? runs[0] ?? null;
+  const runQuery = effectiveRunId ? `?run_id=${effectiveRunId}` : '';
   const assignmentBase = `/api/assignments/${assignmentId}`;
   const visualBase = `${assignmentBase}/visuals`;
   return (
@@ -1093,7 +1106,22 @@ function ReportCenter({ assignmentId, selectedRunId }: { assignmentId: string; s
           <h3 className="text-xs font-bold tracking-[-0.01em]">Rapor merkezi</h3>
           <p className="mt-0.5 text-[11px] text-ink/50 dark:text-text-primary-dark/50">Dışa aktar, paylaş veya görsel çıktıları incele.</p>
         </div>
-        {selectedRunId && <span className="rounded-full bg-ink/10 px-2 py-1 text-[10px] text-ink/55 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/55">Seçili oturum</span>}
+        <div className="flex min-w-[220px] items-center gap-2">
+          {selectedRun && <StatusBadge status={selectedRun.status} />}
+          <label className="sr-only" htmlFor="report-run-select">Rapor oturumu</label>
+          <select
+            id="report-run-select"
+            className="min-h-9 w-full rounded border border-ink/15 bg-paper px-2.5 py-2 text-xs font-medium text-ink outline-none transition focus:border-ink/45 dark:border-text-primary-dark/15 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/45"
+            value={effectiveRunId}
+            onChange={event => onSelectRun(event.target.value)}
+          >
+            {runs.map(run => (
+              <option key={run.id} value={run.id}>
+                {runOptionLabel(run)}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2">
@@ -1105,9 +1133,9 @@ function ReportCenter({ assignmentId, selectedRunId }: { assignmentId: string; s
 
       <div className="mt-3 overflow-hidden rounded border border-ink/10 bg-paper/55 dark:border-text-primary-dark/10 dark:bg-surface-dark/45">
         <VisualExportRow title="Semantic heatmap" desc="Benzerlik matrisi" svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
-        <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" svg={`${visualBase}/topic-distribution.svg`} png={`${visualBase}/topic-distribution.png`} />
-        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" svg={`${visualBase}/cluster-plot.svg`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
-        <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" svg={`${visualBase}/dendrogram.svg`} png={`${visualBase}/dendrogram.png${runQuery}`} />
+        <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" svg={`${visualBase}/topic-distribution.svg${runQuery}`} png={`${visualBase}/topic-distribution.png${runQuery}`} />
+        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" svg={`${visualBase}/cluster-plot.svg${runQuery}`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
+        <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" svg={`${visualBase}/dendrogram.svg${runQuery}`} png={`${visualBase}/dendrogram.png${runQuery}`} />
       </div>
     </section>
   );
@@ -2083,6 +2111,10 @@ function analysisButtonText(status: string, mode: AnalysisMode) {
 function analysisModeLabel(mode: string) {
   const labels: Record<string, string> = { full_ai: 'Tam AI', hybrid: 'Hibrit' };
   return labels[mode] ?? 'Hibrit';
+}
+
+function runOptionLabel(run: AnalysisRun) {
+  return `${analysisModeLabel(run.mode)} · ${formatDateTime(run.created_at)} · ${run.pair_count} çift`;
 }
 
 function comparisonVerdictLabel(verdict: string) {

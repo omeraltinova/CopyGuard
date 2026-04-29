@@ -511,7 +511,7 @@ export default function Home() {
     <main className="relative min-h-screen bg-paper text-ink dark:bg-surface-dark dark:text-text-primary-dark">
       {/* NAVBAR */}
       <nav className="sticky top-0 z-20 border-b border-ink/15 bg-paper/90 px-4 py-2 backdrop-blur-sm lg:px-6 dark:border-text-primary-dark/15 dark:bg-surface-dark/90">
-        <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark">
               <Search className="h-4 w-4" />
@@ -557,7 +557,7 @@ export default function Home() {
       </nav>
 
       {/* MAIN LAYOUT */}
-      <div className={`mx-auto grid max-w-[1800px] transition-[grid-template-columns] duration-300 ease-in-out ${sidebarCollapsed ? 'lg:grid-cols-[3.25rem_1fr]' : 'lg:grid-cols-[15rem_1fr]'}`}>
+      <div className={`grid transition-[grid-template-columns] duration-300 ease-in-out ${sidebarCollapsed ? 'lg:grid-cols-[3.25rem_1fr]' : 'lg:grid-cols-[15rem_1fr]'}`}>
         {/* SIDEBAR */}
         <aside className="flex flex-col border-b border-ink/10 bg-parchment/30 lg:sticky lg:top-[53px] lg:h-[calc(100vh-53px)] lg:border-b-0 lg:border-r dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
           {/* Sidebar toggle button (desktop) */}

@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, FileUp, Flag,
-  Maximize2, Moon, Pause, Pencil, Play, Plus, RefreshCw, Search, Settings, Sun, Trash2, X,
+  Maximize2, Moon, Pause, Pencil, Play, Plus, RefreshCw, Search, Settings, StopCircle, Sun, Trash2, X,
 } from 'lucide-react';
 import { apiForm, apiGet, apiJson } from '@/lib/api';
 
@@ -129,7 +129,7 @@ export default function Home() {
   const [submissionPreview, setSubmissionPreview] = useState<SubmissionDetail | null>(null);
   const [submissionPreviewOpen, setSubmissionPreviewOpen] = useState(false);
   const [submissionPreviewLoading, setSubmissionPreviewLoading] = useState(false);
-  const [submissionsExpanded, setSubmissionsExpanded] = useState(false);
+  const [submissionsPopupOpen, setSubmissionsPopupOpen] = useState(false);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -156,7 +156,7 @@ export default function Home() {
     }
     setSelectedSubmissionIds(new Set());
     setSubmissionBulkMode(false);
-    setSubmissionsExpanded(false);
+    setSubmissionsPopupOpen(false);
     void refreshAssignment(selectedAssignmentId);
     void refreshRuns(selectedAssignmentId);
     setPairFilter('all');
@@ -244,8 +244,6 @@ export default function Home() {
     setCourses(data);
     if (!selectedCourseId && data.length) {
       setScId(data[0].id);
-      const d = await apiGet<Course>(`/api/courses/${data[0].id}`);
-      setCourses(prev => prev.map(c => c.id === d.id ? d : c));
     }
   }
   async function refreshSelCourse() {
@@ -421,7 +419,7 @@ export default function Home() {
       setRuns([]); setSelectedRunId(''); setRunComparison(null); setPairs([]); setSelectedPair(null);
       setSelectedSubmissionIds(new Set());
       setSubmissionBulkMode(false);
-      setSubmissionsExpanded(false);
+      setSubmissionsPopupOpen(false);
       setFiles(null); await refreshAssignment(selectedAssignmentId); await refreshSelCourse();
       setMessage('Dosyalar yüklendi.');
     });
@@ -429,9 +427,8 @@ export default function Home() {
   async function analyze() {
     if (!selectedAssignmentId) return;
     await runAction(async () => {
-      const isLocal = analysisMode === 'hybrid_local';
-      const payload: { mode: string; skip_llm?: boolean } = { mode: isLocal ? 'hybrid' : analysisMode };
-      if (isLocal) payload.skip_llm = true;
+      const payload: { mode: string; skip_llm?: boolean } = { mode: analysisMode };
+      if (analysisMode === 'hybrid' && hybridSkipLLM) payload.skip_llm = true;
       const response = await apiJson<AnalyzeResponse>(`/api/assignments/${selectedAssignmentId}/analyze`, 'POST', payload);
       setSelectedPair(null);
       setRunComparison(null);
@@ -441,7 +438,7 @@ export default function Home() {
       setMessage(
         analysisMode === 'both' ? 'Hibrit + Tam AI analizi başlatıldı.' :
         analysisMode === 'full_ai' ? 'Tam AI analizi başlatıldı.' :
-        analysisMode === 'hybrid_local' ? 'Hibrit yerel analiz başlatıldı (LLM yok).' :
+        hybridSkipLLM ? 'Hibrit analiz başlatıldı (AI çağrısı yok).' :
         'Hibrit analiz başlatıldı.'
       );
     });
@@ -450,6 +447,16 @@ export default function Home() {
     if (!selectedAssignmentId) return;
     await runAction(async () => {
       await apiJson(`/api/assignments/${selectedAssignmentId}/pause`, 'POST');
+    });
+  }
+  async function stopAnalysis() {
+    if (!selectedAssignmentId) return;
+    const pairCount = assignment?.pair_count ?? 0;
+    if (!window.confirm(
+      `Analizi yarıda bırakmak istiyor musunuz?\n\nO ana kadar hesaplanan ${pairCount} çift kaydedilecek, analiz devam etmeyecek. Sonradan sıfırlayıp yeniden başlatabilirsiniz.`
+    )) return;
+    await runAction(async () => {
+      await apiJson(`/api/assignments/${selectedAssignmentId}/stop`, 'POST');
     });
   }
   async function resumeAnalysis() {
@@ -514,7 +521,7 @@ export default function Home() {
               <Search className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-base font-bold leading-tight tracking-[-0.03em] md:text-lg">Kopya Tespit</h1>
+              <h1 className="text-base font-bold leading-tight tracking-[-0.03em] md:text-lg">CopyGuard</h1>
             </div>
           </div>
 
@@ -794,10 +801,38 @@ export default function Home() {
                     </form>
                     <div className="rounded border border-ink/10 bg-parchment/30 p-2 dark:border-text-primary-dark/10 dark:bg-panel-dark/30">
                       <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-moss dark:text-brass">Analiz modu</p>
-                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {/* Hibrit tile — includes AI toggle */}
+                        <div
+                          className={`rounded border px-3 py-2 text-left transition cursor-pointer ${analysisMode === 'hybrid' ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15' : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'}`}
+                          onClick={() => setAnalysisMode('hybrid')}
+                        >
+                          <strong className="block text-xs">Hibrit hızlı</strong>
+                          <span className="mt-1 block text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+                            MinHash + TF-IDF + embedding + bölüm analizi.
+                          </span>
+                          {analysisMode === 'hybrid' && (
+                            <label
+                              className="mt-2 flex cursor-pointer items-center gap-1.5"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={!hybridSkipLLM}
+                                onClick={e => { e.stopPropagation(); setHybridSkipLLM(v => !v); }}
+                                className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full px-0.5 transition-colors ${!hybridSkipLLM ? 'bg-moss dark:bg-moss/80' : 'bg-ink/20 dark:bg-text-primary-dark/20'}`}
+                              >
+                                <span className={`h-3 w-3 shrink-0 rounded-full bg-white shadow transition-transform ${!hybridSkipLLM ? 'translate-x-3' : 'translate-x-0'}`} />
+                              </button>
+                              <span className="text-[11px] text-ink/70 dark:text-text-primary-dark/70">
+                                AI çağrıları
+                              </span>
+                            </label>
+                          )}
+                        </div>
+
                         {([
-                          ['hybrid', 'Hibrit hızlı', 'MinHash + TF-IDF + embedding + bölüm; AI sadece şüpheli çiftleri yorumlar.'],
-                          ['hybrid_local', 'Hibrit yerel', 'MinHash + TF-IDF + embedding + bölüm; hiç OpenRouter çağrısı yapılmaz.'],
                           ['full_ai', 'Tam AI', 'Her dosya çiftini doğrudan OpenRouter modeline gönderir; daha yavaş ve maliyetlidir.'],
                           ['both', 'İkisini karşılaştır', 'Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını karşılaştır.'],
                         ] as [AnalysisMode, string, string][]).map(([mode, label, desc]) => (
@@ -811,22 +846,30 @@ export default function Home() {
                       </div>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {assignment.status === 'analyzing' ? (
+                      {assignment.status === 'analyzing' ? (<>
                         <button className="rounded bg-ember/80 py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/60 dark:text-text-primary-dark" disabled={busy} onClick={() => void pauseAnalysis()}>
                           <Pause className="mr-1.5 inline h-4 w-4" />Durdur
                         </button>
-                      ) : assignment.status === 'paused' ? (
+                        <button className="rounded border border-ink/20 py-3 text-sm font-bold text-ink/70 transition hover:bg-ink/5 disabled:opacity-40 dark:border-text-primary-dark/20 dark:text-text-primary-dark/70 dark:hover:bg-white/5" disabled={busy} onClick={() => void stopAnalysis()}>
+                          <StopCircle className="mr-1.5 inline h-4 w-4" />Yarıda bırak
+                        </button>
+                      </>) : assignment.status === 'paused' ? (<>
                         <button className="rounded bg-moss py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-moss/70 dark:text-text-primary-dark" disabled={busy} onClick={() => void resumeAnalysis()}>
                           <Play className="mr-1.5 inline h-4 w-4" />Devam et
                         </button>
-                      ) : (
+                        <button className="rounded border border-ink/20 py-3 text-sm font-bold text-ink/70 transition hover:bg-ink/5 disabled:opacity-40 dark:border-text-primary-dark/20 dark:text-text-primary-dark/70 dark:hover:bg-white/5" disabled={busy} onClick={() => void stopAnalysis()}>
+                          <StopCircle className="mr-1.5 inline h-4 w-4" />Yarıda bırak
+                        </button>
+                      </>) : (
                         <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy || assignment.submission_count < 2} onClick={() => void analyze()}>
                           <Search className="mr-1.5 inline h-4 w-4" />{analysisButtonText(assignment.status, analysisMode)}
                         </button>
                       )}
-                      <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy || (assignment.status === 'draft' && pairs.length === 0)} onClick={() => void resetAnalysis()}>
-                        <RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla
-                      </button>
+                      {assignment.status !== 'analyzing' && assignment.status !== 'paused' && (
+                        <button className="rounded border border-ember/30 py-3 text-sm font-bold text-ember transition hover:bg-ember/10 disabled:opacity-40 dark:border-ember/60 dark:hover:bg-ember/15" disabled={busy || (assignment.status === 'draft' && pairs.length === 0)} onClick={() => void resetAnalysis()}>
+                          <RefreshCw className="mr-1.5 inline h-4 w-4" />Analizi sıfırla
+                        </button>
+                      )}
                     </div>
                     {runs.length > 0 && (
                       <ReportCenter assignmentId={assignment.id} selectedRunId={selectedRunId} />
@@ -884,7 +927,7 @@ export default function Home() {
                         </div>
                       )}
                       <div className="grid gap-2 p-2 sm:grid-cols-2">
-                        {((submissionsExpanded ? (assignment.submissions ?? []) : (assignment.submissions ?? []).slice(0, 8))).map(sub => (
+                        {(assignment.submissions ?? []).slice(0, 8).map(sub => (
                           <div
                             key={sub.id}
                             className={`group flex items-stretch rounded border border-ink/10 bg-paper text-sm transition hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25 ${
@@ -937,28 +980,15 @@ export default function Home() {
                           </div>
                         ))}
                       </div>
-                      {(() => {
-                        const allSubs = assignment.submissions ?? [];
-                        const hidden = allSubs.length - 8;
-                        if (hidden <= 0) return null;
-                        return submissionsExpanded ? (
-                          <button
-                            type="button"
-                            className="w-full border-t border-ink/10 py-2 text-center text-[11px] text-ink/50 transition hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:text-text-primary-dark"
-                            onClick={() => setSubmissionsExpanded(false)}
-                          >
-                            <ChevronDown className="mr-1 inline h-3 w-3 rotate-180" />Daralt
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="w-full border-t border-ink/10 py-2 text-center text-[11px] text-ink/50 transition hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:text-text-primary-dark"
-                            onClick={() => setSubmissionsExpanded(true)}
-                          >
-                            <ChevronDown className="mr-1 inline h-3 w-3" />{hidden} dosya daha göster
-                          </button>
-                        );
-                      })()}
+                      {(assignment.submissions ?? []).length > 8 && (
+                        <button
+                          type="button"
+                          className="w-full border-t border-ink/10 py-2 text-center text-[11px] text-ink/50 transition hover:text-ink dark:border-text-primary-dark/10 dark:text-text-primary-dark/50 dark:hover:text-text-primary-dark"
+                          onClick={() => setSubmissionsPopupOpen(true)}
+                        >
+                          <ChevronDown className="mr-1 inline h-3 w-3" />{(assignment.submissions ?? []).length - 8} dosya daha göster
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1034,6 +1064,20 @@ export default function Home() {
 
       {/* SETTINGS MODAL */}
       {settingsShow && <SettingsModal onClose={() => setSettingsShow(false)} dark={dark} />}
+
+      {/* SUBMISSIONS LIST POPUP */}
+      {submissionsPopupOpen && assignment && (
+        <SubmissionsListModal
+          submissions={assignment.submissions ?? []}
+          bulkMode={submissionBulkMode}
+          selectedIds={selectedSubmissionIds}
+          busy={busy}
+          onToggleSelect={toggleSubmissionSelected}
+          onOpenPreview={sid => void openSubmissionPreview(sid)}
+          onDelete={sid => void deleteSubmission(sid)}
+          onClose={() => setSubmissionsPopupOpen(false)}
+        />
+      )}
     </main>
   );
 }
@@ -1516,6 +1560,124 @@ function SubmissionPreviewModal({
 }
 
 /* ================================================================== */
+/*  SubmissionsListModal                                               */
+/* ================================================================== */
+
+function SubmissionsListModal({
+  submissions, bulkMode, selectedIds, busy,
+  onToggleSelect, onOpenPreview, onDelete, onClose,
+}: {
+  submissions: Submission[];
+  bulkMode: boolean;
+  selectedIds: Set<string>;
+  busy: boolean;
+  onToggleSelect: (id: string) => void;
+  onOpenPreview: (id: string) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const filtered = query.trim()
+    ? submissions.filter(s =>
+        s.student_name.toLowerCase().includes(query.toLowerCase()) ||
+        s.filename.toLowerCase().includes(query.toLowerCase())
+      )
+    : submissions;
+
+  return (
+    <div
+      className="fixed inset-0 z-[52] flex items-start justify-center overflow-y-auto bg-black/45 px-3 pb-10 pt-[6vh] backdrop-blur-sm sm:px-4"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark" style={{ maxHeight: '80vh' }}>
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink/10 px-4 py-3 dark:border-text-primary-dark/10">
+          <div>
+            <h3 className="text-sm font-bold">Tüm dosyalar</h3>
+            <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">{submissions.length} dosya</p>
+          </div>
+          <button
+            type="button"
+            className="rounded p-1.5 text-ink/50 transition hover:bg-ink/8 hover:text-ink dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
+            onClick={onClose}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Search */}
+        <div className="shrink-0 border-b border-ink/10 px-4 py-2.5 dark:border-text-primary-dark/10">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/35 dark:text-text-primary-dark/35" />
+            <input
+              autoFocus
+              type="text"
+              placeholder="Ad veya dosya adı ara…"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              className="w-full rounded border border-ink/15 bg-parchment/40 py-1.5 pl-8 pr-3 text-[12px] outline-none focus:border-ink/40 dark:border-text-primary-dark/15 dark:bg-panel-dark/40 dark:text-text-primary-dark dark:focus:border-text-primary-dark/40"
+            />
+          </div>
+        </div>
+
+        {/* List */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-sm text-ink/40 dark:text-text-primary-dark/40">Sonuç bulunamadı.</p>
+          ) : (
+            <div className="divide-y divide-ink/8 dark:divide-text-primary-dark/8">
+              {filtered.map(sub => (
+                <div key={sub.id} className="flex items-center gap-2 px-3 py-2 hover:bg-ink/[0.025] dark:hover:bg-text-primary-dark/[0.04]">
+                  {bulkMode && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(sub.id)}
+                      onChange={() => onToggleSelect(sub.id)}
+                      className="shrink-0 rounded border-ink/30 text-moss focus:ring-moss dark:border-text-primary-dark/30"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => { onOpenPreview(sub.id); onClose(); }}
+                  >
+                    <p className="truncate text-[12px] font-medium">{sub.student_name}</p>
+                    <p className="flex items-center gap-1 truncate text-[11px] text-ink/45 dark:text-text-primary-dark/45">
+                      <Eye className="h-3 w-3 shrink-0 opacity-60" />{sub.filename}
+                    </p>
+                    {sub.topic_cluster !== null && (
+                      <p className="truncate text-[10px] text-moss dark:text-brass">
+                        Konu {sub.topic_cluster + 1}{sub.topic_keywords.length ? `: ${sub.topic_keywords.slice(0, 4).join(', ')}` : ''}
+                      </p>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="shrink-0 rounded p-1.5 text-ink/35 transition hover:bg-ember/10 hover:text-ember disabled:opacity-40 dark:text-text-primary-dark/35 dark:hover:text-ember"
+                    title="Sil"
+                    onClick={() => { onDelete(sub.id); onClose(); }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================== */
 /*  ComparisonModal                                                    */
 /* ================================================================== */
 
@@ -1915,12 +2077,11 @@ function analysisButtonText(status: string, mode: AnalysisMode) {
   if (status === 'analyzing') return 'Analiz sürüyor';
   if (mode === 'full_ai') return 'Tam AI analizini başlat';
   if (mode === 'both') return 'İkisini çalıştır ve karşılaştır';
-  if (mode === 'hybrid_local') return 'Yerel analizi başlat';
   return 'Analizi başlat';
 }
 
 function analysisModeLabel(mode: string) {
-  const labels: Record<string, string> = { full_ai: 'Tam AI', hybrid: 'Hibrit', hybrid_local: 'Hibrit yerel' };
+  const labels: Record<string, string> = { full_ai: 'Tam AI', hybrid: 'Hibrit' };
   return labels[mode] ?? 'Hibrit';
 }
 

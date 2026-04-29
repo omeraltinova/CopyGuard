@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -35,8 +36,6 @@ _log = logging.getLogger(__name__)
 
 async def recover_stale_runs() -> None:
     """On startup: auto-resume assignments that were mid-analysis when server stopped."""
-    import asyncio
-
     session_factory = get_session_factory()
     async with session_factory() as session:
         stale = (
@@ -158,6 +157,7 @@ async def run_analysis(
                     submissions=submissions,
                     settings=settings,
                     effective=effective,
+                    resuming=resuming,
                 )
                 if not completed:
                     return False
@@ -395,6 +395,12 @@ async def run_analysis(
                     )
                     await _finish_run(session, run, status="paused", progress=run.progress, pair_count=initial_done_count + index - 1)
                     return False
+                if assignment.status == "completed":
+                    _log.info(
+                        "Analiz yarıda bırakıldı, kısmi sonuçlar korundu: assignment_id=%s (%d/%d çift)",
+                        assignment_id, initial_done_count + index - 1, total_overall,
+                    )
+                    return True
                 if assignment.status != "analyzing":
                     _log.info(
                         "Analiz iptal edildi/sıfırlandı: assignment_id=%s status=%s (%d/%d öncesi)",
@@ -572,6 +578,72 @@ async def run_analysis(
             return False
 
 
+class _AdaptiveLLMLimiter:
+    """Concurrency limiter that shrinks on rate limit and ramps back up on sustained success.
+
+    Why: full_ai analysis fires thousands of LLM calls; sequential is slow but parallel
+    risks 429s. The limiter lets multiple workers fire concurrently up to `capacity`,
+    halves capacity on 429 and applies a cooldown, then grows capacity by 1 after every
+    `ramp_after` successful calls.
+    """
+
+    def __init__(self, initial: int, min_cap: int, max_cap: int, ramp_after: int = 20) -> None:
+        self.capacity = max(1, min(initial, max_cap))
+        self.min_cap = max(1, min_cap)
+        self.max_cap = max(self.min_cap, max_cap)
+        self.ramp_after = max(5, ramp_after)
+        self.in_flight = 0
+        self.cond = asyncio.Condition()
+        self.cooldown_until = 0.0
+        self.consecutive_success = 0
+
+    async def acquire(self) -> None:
+        async with self.cond:
+            while True:
+                now = time.monotonic()
+                wait = self.cooldown_until - now
+                if wait > 0:
+                    try:
+                        await asyncio.wait_for(self.cond.wait(), timeout=wait)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
+                if self.in_flight < self.capacity:
+                    self.in_flight += 1
+                    return
+                await self.cond.wait()
+
+    async def release_success(self) -> None:
+        async with self.cond:
+            self.in_flight -= 1
+            self.consecutive_success += 1
+            if self.consecutive_success >= self.ramp_after and self.capacity < self.max_cap:
+                self.capacity += 1
+                self.consecutive_success = 0
+                _log.info("Tam AI: eşzamanlılık %d'e yükseltildi.", self.capacity)
+            self.cond.notify_all()
+
+    async def release_rate_limited(self, retry_after: float) -> None:
+        async with self.cond:
+            self.in_flight -= 1
+            old = self.capacity
+            self.capacity = max(self.min_cap, self.capacity // 2)
+            cooldown = max(retry_after, 1.0)
+            self.cooldown_until = max(self.cooldown_until, time.monotonic() + cooldown)
+            self.consecutive_success = 0
+            _log.warning(
+                "Tam AI: rate limit, eşzamanlılık %d→%d, %.1fs cooldown.",
+                old, self.capacity, cooldown,
+            )
+            self.cond.notify_all()
+
+    async def release_error(self) -> None:
+        async with self.cond:
+            self.in_flight -= 1
+            self.consecutive_success = 0
+            self.cond.notify_all()
+
+
 async def _run_full_ai_analysis(
     *,
     session,
@@ -581,125 +653,214 @@ async def _run_full_ai_analysis(
     submissions: list[Submission],
     settings: dict,
     effective: dict,
+    resuming: bool = False,
 ) -> bool:
     llm_config = llm_config_from_settings(settings)
     if not llm_config.api_key:
         raise RuntimeError("Tam AI analizi için OpenRouter API key gerekli.")
 
-    max_chars = _positive_int(
-        effective.get("llm", {}).get("full_ai_max_chars_per_submission"),
-        default=12000,
-    )
-    pair_keys = [
+    llm_cfg = effective.get("llm", {}) or {}
+    max_chars = _positive_int(llm_cfg.get("full_ai_max_chars_per_submission"), default=12000)
+    target_concurrency = _positive_int(llm_cfg.get("full_ai_concurrency"), default=4)
+    target_concurrency = max(1, min(target_concurrency, 16))
+
+    all_pair_keys = [
         (submission_a.id, submission_b.id)
         for index, submission_a in enumerate(submissions)
         for submission_b in submissions[index + 1 :]
     ]
     submission_map = {submission.id: submission for submission in submissions}
-    total = max(len(pair_keys), 1)
-    progress_log_step = max(1, total // 4)
-    last_llm_finished_at = 0.0
+    total_overall = max(len(all_pair_keys), 1)
+
+    initial_done_count = 0
+    if resuming and run.id:
+        done_rows = (
+            await session.execute(
+                select(SimilarityPair.submission_a_id, SimilarityPair.submission_b_id)
+                .where(SimilarityPair.run_id == run.id)
+            )
+        ).all()
+        done_keys = {(r[0], r[1]) for r in done_rows}
+        initial_done_count = len(done_keys)
+        all_pair_keys = [pk for pk in all_pair_keys if pk not in done_keys]
+        _log.info(
+            "Tam AI resume: %d çift zaten işlendi, %d çift kaldı.",
+            initial_done_count, len(all_pair_keys),
+        )
+
+    pair_keys = all_pair_keys
+    remaining = len(pair_keys)
+    progress_log_step = max(1, total_overall // 4)
 
     _log.info(
-        "Tam AI analizi başladı: %d dosya, %d çift doğrudan OpenRouter ile karşılaştırılacak "
-        "(metin limiti: dosya başına %d karakter).",
-        len(submissions),
-        len(pair_keys),
-        max_chars,
+        "Tam AI analizi başladı: %d dosya, %d çift, eşzamanlılık=%d (metin limiti: %d karakter).",
+        len(submissions), total_overall, target_concurrency, max_chars,
     )
 
-    assignment.progress = 0.05
-    await session.commit()
+    if not resuming:
+        assignment.progress = 0.05
+        await session.commit()
     publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
 
-    for index, pair_key in enumerate(pair_keys, start=1):
-        await session.refresh(assignment)
-        if assignment.status == "paused":
-            _log.info("Tam AI analizi durduruldu: assignment_id=%s (%d/%d)", assignment_id, index - 1, total)
-            await _finish_run(session, run, status="paused", progress=run.progress, pair_count=index - 1)
-            return False
-        if assignment.status != "analyzing":
-            _log.info(
-                "Tam AI analizi iptal edildi/sıfırlandı: assignment_id=%s status=%s (%d/%d öncesi)",
-                assignment_id,
-                assignment.status,
-                index,
-                total,
+    if remaining == 0:
+        await _finish_run(session, run, status="completed", progress=1.0, pair_count=initial_done_count)
+        _log.info("Tam AI analizi bitti (kalan iş yok): assignment_id=%s", assignment_id)
+        return True
+
+    limiter = _AdaptiveLLMLimiter(
+        initial=target_concurrency,
+        min_cap=1,
+        max_cap=target_concurrency,
+    )
+    work_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
+    result_queue: asyncio.Queue = asyncio.Queue()
+    for pk in pair_keys:
+        work_queue.put_nowait(pk)
+
+    stop_event = asyncio.Event()
+
+    async def worker() -> None:
+        # Blocks on work_queue.get(); coordinator cancels these tasks on shutdown.
+        # A `None` sentinel also signals clean exit.
+        while True:
+            item = await work_queue.get()
+            if item is None or stop_event.is_set():
+                return
+            pk = item
+            sub_a = submission_map[pk[0]]
+            sub_b = submission_map[pk[1]]
+            text_a, a_trunc = _truncate_for_full_ai(sub_a.extracted_text, max_chars)
+            text_b, b_trunc = _truncate_for_full_ai(sub_b.extracted_text, max_chars)
+
+            await limiter.acquire()
+            if stop_event.is_set():
+                await limiter.release_error()
+                return
+            try:
+                llm_result = await judge_full_pair(
+                    name_a="Submission A",
+                    text_a=text_a,
+                    a_truncated=a_trunc,
+                    name_b="Submission B",
+                    text_b=text_b,
+                    b_truncated=b_trunc,
+                    config=llm_config,
+                )
+            except LLMRateLimitError as exc:
+                retry_after = exc.retry_after_seconds or 30.0
+                await limiter.release_rate_limited(retry_after)
+                work_queue.put_nowait(pk)  # retry after cooldown
+                continue
+            except Exception as exc:
+                await limiter.release_error()
+                await result_queue.put(("error", pk, None, exc))
+                return
+            await limiter.release_success()
+            await result_queue.put(("ok", pk, llm_result, None))
+
+    workers = [asyncio.create_task(worker()) for _ in range(target_concurrency)]
+
+    completed = 0
+    fatal_error: Exception | None = None
+    early_status: str | None = None  # 'paused' | 'completed_kept' | 'cancelled'
+
+    try:
+        while completed < remaining:
+            await session.refresh(assignment)
+            if assignment.status == "paused":
+                early_status = "paused"
+                break
+            if assignment.status == "completed":
+                early_status = "completed_kept"
+                break
+            if assignment.status != "analyzing":
+                early_status = "cancelled"
+                break
+
+            try:
+                kind, pk, payload, err = await asyncio.wait_for(result_queue.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                # check if all workers exited and queue drained → done
+                if all(w.done() for w in workers) and result_queue.empty() and work_queue.empty():
+                    break
+                continue
+
+            if kind == "error":
+                fatal_error = err
+                break
+
+            llm_result = payload
+            sub_a = submission_map[pk[0]]
+            sub_b = submission_map[pk[1]]
+            spans = _spans_from_llm_evidence(
+                sub_a.extracted_text, sub_b.extracted_text, llm_result.evidence,
             )
-            await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
-            return False
-
-        submission_a = submission_map[pair_key[0]]
-        submission_b = submission_map[pair_key[1]]
-        text_a, a_truncated = _truncate_for_full_ai(submission_a.extracted_text, max_chars)
-        text_b, b_truncated = _truncate_for_full_ai(submission_b.extracted_text, max_chars)
-        _log.info(
-            "Tam AI: çift %d/%d (öğr. A=%s, B=%s)",
-            index,
-            total,
-            submission_a.student_name,
-            submission_b.student_name,
-        )
-
-        if llm_config.request_delay_seconds > 0 and last_llm_finished_at > 0:
-            elapsed = time.perf_counter() - last_llm_finished_at
-            wait_seconds = llm_config.request_delay_seconds - elapsed
-            if wait_seconds > 0:
-                await sleep(wait_seconds)
-
-        try:
-            llm_result = await judge_full_pair(
-                name_a="Submission A",
-                text_a=text_a,
-                a_truncated=a_truncated,
-                name_b="Submission B",
-                text_b=text_b,
-                b_truncated=b_truncated,
-                config=llm_config,
+            pair = SimilarityPair(
+                id=str(uuid4()),
+                assignment_id=assignment_id,
+                run_id=run.id,
+                submission_a_id=sub_a.id,
+                submission_b_id=sub_b.id,
+                minhash_score=None,
+                embedding_score=None,
+                matched_spans=json.dumps(spans, ensure_ascii=False),
+                reviewed=False,
+                flagged=_is_llm_suspicious(llm_result.category, llm_result.confidence),
+                llm_category=llm_result.category,
+                llm_confidence=llm_result.confidence,
+                llm_explanation=llm_result.explanation,
             )
-        except (LLMProviderError, LLMRateLimitError) as llm_exc:
-            _log.error(
-                "Tam AI analizi LLM hatası nedeniyle durduruluyor (çift %d/%d): %s",
-                index,
-                total,
-                llm_exc,
-            )
-            await _finish_run(session, run, status="failed", progress=run.progress, error_message=str(llm_exc))
-            return False
-        last_llm_finished_at = time.perf_counter()
+            session.add(pair)
+            completed += 1
+            current_done = initial_done_count + completed
+            new_progress = min(0.95, 0.05 + 0.9 * (current_done / total_overall))
+            run.progress = new_progress
+            run.pair_count = current_done
+            assignment.progress = new_progress
 
-        spans = _spans_from_llm_evidence(
-            submission_a.extracted_text,
-            submission_b.extracted_text,
-            llm_result.evidence,
-        )
-        pair = SimilarityPair(
-            id=str(uuid4()),
-            assignment_id=assignment_id,
-            run_id=run.id,
-            submission_a_id=submission_a.id,
-            submission_b_id=submission_b.id,
-            minhash_score=None,
-            embedding_score=None,
-            matched_spans=json.dumps(spans, ensure_ascii=False),
-            reviewed=False,
-            flagged=_is_llm_suspicious(llm_result.category, llm_result.confidence),
-            llm_category=llm_result.category,
-            llm_confidence=llm_result.confidence,
-            llm_explanation=llm_result.explanation,
-        )
-        session.add(pair)
+            # Batch commits every 5 pairs (or on the last one) to reduce SQLite contention.
+            if completed % 5 == 0 or completed == remaining:
+                await session.commit()
+                publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
 
-        new_progress = min(0.95, 0.05 + 0.9 * (index / total))
-        run.progress = new_progress
-        run.pair_count = index
-        assignment.progress = new_progress
+            if current_done in (1, total_overall) or (total_overall > 1 and current_done % progress_log_step == 0):
+                _log.info(
+                    "Tam AI ilerleme: %d/%d çift, progress=%.0f%%",
+                    current_done, total_overall, new_progress * 100,
+                )
+    finally:
+        stop_event.set()
+        for w in workers:
+            if not w.done():
+                w.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        # flush any uncommitted work
         await session.commit()
-        publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
-        if index in (1, total) or (total > 1 and index % progress_log_step == 0):
-            _log.info("Tam AI ilerleme: %d/%d çift, progress=%.0f%%", index, total, new_progress * 100)
 
-    await _finish_run(session, run, status="completed", progress=1.0, pair_count=len(pair_keys))
+    if fatal_error is not None:
+        _log.error("Tam AI analizi LLM hatası nedeniyle durduruldu: %s", fatal_error)
+        await _finish_run(session, run, status="failed", progress=run.progress, error_message=str(fatal_error))
+        return False
+
+    if early_status == "paused":
+        _log.info(
+            "Tam AI analizi durduruldu: assignment_id=%s (%d/%d)",
+            assignment_id, initial_done_count + completed, total_overall,
+        )
+        await _finish_run(session, run, status="paused", progress=run.progress, pair_count=initial_done_count + completed)
+        return False
+    if early_status == "completed_kept":
+        _log.info(
+            "Tam AI analizi yarıda bırakıldı, kısmi sonuçlar korundu: assignment_id=%s (%d/%d)",
+            assignment_id, initial_done_count + completed, total_overall,
+        )
+        return True
+    if early_status == "cancelled":
+        _log.info("Tam AI analizi iptal edildi/sıfırlandı: assignment_id=%s status=%s", assignment_id, assignment.status)
+        await _finish_run(session, run, status="failed", progress=run.progress, error_message="Analiz sıfırlandı veya iptal edildi.")
+        return False
+
+    await _finish_run(session, run, status="completed", progress=1.0, pair_count=initial_done_count + completed)
     _log.info("Tam AI analizi bitti: assignment_id=%s", assignment_id)
     return True
 

@@ -1,6 +1,6 @@
-# Kopya Tespit
+# CopyGuard
 
-Turkce ogrenci odevleri icin gelistirilmis, **local-first** calisan kopya/intihal tespit uygulamasi.
+Turkce ogrenci odevleri icin gelistirilmis, **local-first** calisan kopya/intihal tespit uygulamasi (**CopyGuard**).
 
 ## Dokümantasyon
 

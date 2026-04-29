@@ -19,13 +19,60 @@ router = APIRouter(prefix="/api/courses", tags=["courses"])
 
 @router.get("")
 async def list_courses(session: AsyncSession = Depends(get_session)) -> list[dict]:
-    rows = await session.execute(
-        select(Course, func.count(Assignment.id))
-        .outerjoin(Assignment)
-        .group_by(Course.id)
-        .order_by(Course.created_at.desc())
-    )
-    return [serialize_course(course, assignment_count=count) for course, count in rows.all()]
+    courses = (
+        await session.scalars(select(Course).order_by(Course.created_at.desc()))
+    ).all()
+    if not courses:
+        return []
+
+    course_ids = [c.id for c in courses]
+    assignments = (
+        await session.scalars(
+            select(Assignment)
+            .where(Assignment.course_id.in_(course_ids))
+            .order_by(Assignment.created_at.desc())
+        )
+    ).all()
+
+    if assignments:
+        assignment_ids = [a.id for a in assignments]
+        sub_rows = (
+            await session.execute(
+                select(Submission.assignment_id, func.count(Submission.id))
+                .where(Submission.assignment_id.in_(assignment_ids))
+                .group_by(Submission.assignment_id)
+            )
+        ).all()
+        pair_rows = (
+            await session.execute(
+                select(SimilarityPair.assignment_id, func.count(SimilarityPair.id))
+                .where(SimilarityPair.assignment_id.in_(assignment_ids))
+                .group_by(SimilarityPair.assignment_id)
+            )
+        ).all()
+        sub_counts = dict(sub_rows)
+        pair_counts = dict(pair_rows)
+    else:
+        sub_counts = {}
+        pair_counts = {}
+
+    by_course: dict[str, list[dict]] = {cid: [] for cid in course_ids}
+    for assignment in assignments:
+        by_course[assignment.course_id].append(
+            serialize_assignment(
+                assignment,
+                submission_count=sub_counts.get(assignment.id, 0),
+                pair_count=pair_counts.get(assignment.id, 0),
+            )
+        )
+
+    return [
+        {
+            **serialize_course(course, assignment_count=len(by_course[course.id])),
+            "assignments": by_course[course.id],
+        }
+        for course in courses
+    ]
 
 
 @router.post("", status_code=201)

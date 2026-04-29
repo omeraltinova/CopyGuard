@@ -13,6 +13,10 @@ from backend.config import get_config, resolve_settings_effective
 
 _log = logging.getLogger(__name__)
 
+# OpenRouter attribution (dashboard / rankings — see https://openrouter.ai/docs)
+OPENROUTER_X_TITLE = "CopyGuard"
+OPENROUTER_HTTP_REFERER = "https://github.com/omeraltinova/ai-homework-project"
+
 
 @dataclass(frozen=True)
 class LLMConfig:
@@ -70,8 +74,8 @@ class OpenRouterClient:
         headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "http://127.0.0.1:8000",
-            "X-Title": "Kopya Tespit",
+            "X-Title": OPENROUTER_X_TITLE,
+            "HTTP-Referer": OPENROUTER_HTTP_REFERER,
         }
 
         last_error: Exception | None = None

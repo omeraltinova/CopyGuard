@@ -1,6 +1,6 @@
 # Architecture overview
 
-**Kopya Tespit** is a local-first Turkish plagiarism detector for university assignments. One FastAPI process serves the API and the static Next.js export from `backend/static/` on a single port (default `8000`).
+**CopyGuard** is a local-first Turkish plagiarism detector for university assignments. One FastAPI process serves the API and the static Next.js export from `backend/static/` on a single port (default `8000`).
 
 ## Runtime layout
 

@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Kopya Tespit',
-  description: 'Local-first Türkçe ödev kopya tespit uygulaması',
+  title: 'CopyGuard',
+  description: 'Local-first homework similarity detection (Türkçe arayüz)',
   icons: { icon: '/icon.svg' },
 };
 

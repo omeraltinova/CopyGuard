@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 from asyncio import to_thread
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -321,6 +322,36 @@ async def resume_assignment_analysis(
         skip_llm=bool(paused_run.skip_llm), resuming=True,
     )
     return {"status": "analyzing", "run_id": paused_run.id}
+
+
+@router.post("/{assignment_id}/stop")
+async def stop_assignment_analysis(
+    assignment_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    assignment = await session.get(Assignment, assignment_id)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"})
+    if assignment.status not in ("analyzing", "paused"):
+        raise HTTPException(status_code=400, detail={"error": "Analiz zaten çalışmıyor.", "code": "not_analyzing"})
+
+    running_run = await session.scalar(
+        select(AnalysisRun)
+        .where(
+            AnalysisRun.assignment_id == assignment_id,
+            AnalysisRun.status.in_(["running", "paused"]),
+        )
+        .order_by(AnalysisRun.created_at.desc())
+    )
+    now = datetime.now(timezone.utc)
+    assignment.status = "completed"
+    assignment.analyzed_at = now
+    if running_run:
+        running_run.status = "completed"
+        running_run.completed_at = now
+    await session.commit()
+    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+    return {"status": "completed"}
 
 
 @router.post("/{assignment_id}/reset-analysis")

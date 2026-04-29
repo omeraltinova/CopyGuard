@@ -32,7 +32,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Kopya Tespit", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="CopyGuard", version="0.1.0", lifespan=lifespan)
 app.include_router(courses_router)
 app.include_router(assignments_router)
 app.include_router(submissions_router)

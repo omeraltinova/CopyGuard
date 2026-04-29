@@ -82,7 +82,7 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
                 },
                 {
                     "role": "user",
-                    "content": '{"mesaj":"Kopya Tespit LLM bağlantı testi başarılı mı?"}',
+                    "content": '{"mesaj":"CopyGuard LLM bağlantı testi başarılı mı?"}',
                 },
             ]
         )

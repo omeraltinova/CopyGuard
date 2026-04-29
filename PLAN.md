@@ -1,4 +1,4 @@
-# Kopya Tespit Sistemi — Proje Planı
+# CopyGuard — Proje planı
 
 > Bu doküman, projenin mimari kararlarını ve uygulama detaylarını içerir. AI kod ajanları için tek doğru kaynak olarak kullanılır.
 

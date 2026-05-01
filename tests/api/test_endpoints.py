@@ -165,6 +165,17 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
     monkeypatch.setattr(settings_api, "get_config", lambda: config)
     monkeypatch.setattr(llm_client_module, "get_config", lambda: config)
     monkeypatch.setattr(assignments_api, "run_analysis", fake_run_analysis)
+    model_client_api_bases: list[str] = []
+
+    class FakeOpenRouterClient:
+        def __init__(self, llm_config, timeout: float = 45.0) -> None:
+            model_client_api_bases.append(llm_config.api_base)
+            self.timeout = timeout
+
+        async def list_models(self) -> list[dict[str, str]]:
+            return [{"id": "provider/model-a", "name": "Model A"}]
+
+    monkeypatch.setattr(settings_api, "OpenRouterClient", FakeOpenRouterClient)
     app.dependency_overrides[get_session] = override_session
 
     try:
@@ -251,6 +262,17 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             )
             assert update_response.status_code == 200
             assert update_response.json()["llm"]["api_key"] is None
+
+            models_response = await client.get(
+                "/api/settings/models",
+                params={"api_base": "https://example.test/custom/v1/chat/completions"},
+            )
+            assert models_response.status_code == 200
+            assert model_client_api_bases[-1] == "https://example.test/custom/v1/chat/completions"
+            assert models_response.json()["models_url"] == "https://example.test/custom/v1/models"
+            assert models_response.json()["models"] == [
+                {"id": "provider/model-a", "name": "Model A"}
+            ]
     finally:
         app.dependency_overrides.clear()
 

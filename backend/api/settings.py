@@ -4,12 +4,12 @@ import json
 from copy import deepcopy
 from asyncio import to_thread
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.ai.embeddings import get_local_embedding_model
-from backend.ai.llm_client import OpenRouterClient, llm_config_from_settings
+from backend.ai.llm_client import OpenRouterClient, llm_config_from_settings, models_url
 from backend.api.schemas import SettingsUpdate
 from backend.api.serializers import serialize_settings
 from backend.config import (
@@ -92,6 +92,26 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
             detail={"error": "OpenRouter bağlantı testi başarısız.", "code": "llm_test_failed"},
         ) from exc
     return {"ok": True, "message": "LLM bağlantısı çalışıyor.", "raw": content}
+
+
+@router.get("/models")
+async def list_llm_models(
+    api_base: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    raw = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    if api_base:
+        raw = deepcopy(raw)
+        raw.setdefault("llm", {})["api_base"] = api_base
+    config = llm_config_from_settings(raw)
+    try:
+        models = await OpenRouterClient(config, timeout=20.0).list_models()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"error": "Model listesi alınamadı.", "code": "llm_models_failed"},
+        ) from exc
+    return {"ok": True, "models_url": models_url(config.api_base), "models": models}
 
 
 @router.post("/test-embedding")

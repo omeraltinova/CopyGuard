@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -16,13 +17,16 @@ _log = logging.getLogger(__name__)
 # OpenRouter attribution (dashboard / rankings — see https://openrouter.ai/docs)
 OPENROUTER_X_TITLE = "CopyGuard"
 OPENROUTER_HTTP_REFERER = "https://github.com/omeraltinova/ai-homework-project"
+DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
+CHAT_COMPLETIONS_PATH = "/chat/completions"
+MODELS_PATH = "/models"
 
 
 @dataclass(frozen=True)
 class LLMConfig:
     model: str
     api_key: str | None
-    api_base: str = "https://openrouter.ai/api/v1"
+    api_base: str = DEFAULT_API_BASE
     max_tokens: int = 1000
     temperature: float = 0.0
     max_retries: int = 5
@@ -63,7 +67,7 @@ class OpenRouterClient:
         if not self.config.api_key:
             raise LLMConfigurationError("OpenRouter API key ayarlanmamış.")
 
-        url = f"{self.config.api_base.rstrip('/')}/chat/completions"
+        url = chat_completions_url(self.config.api_base)
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
@@ -144,6 +148,27 @@ class OpenRouterClient:
             raise last_error
         raise RuntimeError("OpenRouter çağrısı başarısız oldu.") from last_error
 
+    async def list_models(self) -> list[dict[str, Any]]:
+        url = models_url(self.config.api_base)
+        headers = {
+            "X-Title": OPENROUTER_X_TITLE,
+            "HTTP-Referer": OPENROUTER_HTTP_REFERER,
+        }
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+
+        async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            response = await client.get(url, headers=headers)
+            if 400 <= response.status_code < 500:
+                raise LLMProviderError(
+                    _client_error_message(response),
+                    status_code=response.status_code,
+                    response_text=response.text[:1000],
+                )
+            if response.status_code >= 500:
+                response.raise_for_status()
+            return _parse_models_response(response.json())
+
 
 def llm_config_from_settings(stored: dict) -> LLMConfig:
     merged = resolve_settings_effective(stored)
@@ -152,7 +177,7 @@ def llm_config_from_settings(stored: dict) -> LLMConfig:
     return LLMConfig(
         model=llm.get("model") or "anthropic/claude-3.5-haiku",
         api_key=cfg.openrouter_api_key,
-        api_base=llm.get("api_base") or "https://openrouter.ai/api/v1",
+        api_base=llm.get("api_base") or DEFAULT_API_BASE,
         max_tokens=int(llm.get("max_tokens") or 1000),
         temperature=float(llm.get("temperature") or 0.0),
         max_retries=max(
@@ -196,6 +221,61 @@ def llm_config_from_settings(stored: dict) -> LLMConfig:
             ),
         ),
     )
+
+
+def chat_completions_url(api_base: str | None) -> str:
+    return _endpoint_url(api_base, CHAT_COMPLETIONS_PATH)
+
+
+def models_url(api_base: str | None) -> str:
+    return _endpoint_url(api_base, MODELS_PATH)
+
+
+def _endpoint_url(api_base: str | None, endpoint_path: str) -> str:
+    url = (api_base or DEFAULT_API_BASE).strip() or DEFAULT_API_BASE
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/")
+    for known_path in (CHAT_COMPLETIONS_PATH, MODELS_PATH):
+        if path.endswith(known_path):
+            base_path = path[: -len(known_path)]
+            return urlunsplit(parts._replace(path=f"{base_path}{endpoint_path}"))
+    return urlunsplit(parts._replace(path=f"{path}/{endpoint_path.lstrip('/')}"))
+
+
+def _parse_models_response(data: Any) -> list[dict[str, Any]]:
+    items = data.get("data") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return []
+
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        model: dict[str, Any]
+        if isinstance(item, str):
+            model = {"id": item}
+        elif isinstance(item, dict):
+            model_id = item.get("id")
+            if not isinstance(model_id, str) or not model_id.strip():
+                continue
+            model = {"id": model_id}
+            name = item.get("name")
+            if isinstance(name, str) and name and name != model_id:
+                model["name"] = name
+            context_length = _int_or_none(
+                item.get("context_length")
+                or item.get("context_window")
+                or item.get("max_context_length")
+            )
+            if context_length is not None:
+                model["context_length"] = context_length
+        else:
+            continue
+
+        if model["id"] in seen:
+            continue
+        seen.add(model["id"])
+        models.append(model)
+    return models
 
 
 def _retry_after_seconds(headers: httpx.Headers) -> float | None:
@@ -245,6 +325,15 @@ def _int_setting(value: Any, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float_setting(value: Any, default: float) -> float:

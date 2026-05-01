@@ -90,6 +90,8 @@ type AppSettings = {
   };
   clustering: { max_k: number; top_terms: number };
 };
+type LLMModelOption = { id: string; name?: string | null; context_length?: number | null };
+type LLMModelsResponse = { ok: boolean; models_url?: string; models: LLMModelOption[] };
 
 /* ------------------------------------------------------------------ */
 /*  Home                                                               */
@@ -1900,6 +1902,9 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const [draft, setDraft]       = useState<AppSettings | null>(null);
   const [busy, setBusy]         = useState(false);
   const [msg, setMsg]           = useState('');
+  const [modelOptions, setModelOptions] = useState<LLMModelOption[]>([]);
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsMsg, setModelsMsg] = useState('');
   const overlay = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1915,8 +1920,25 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  useEffect(() => {
+    setModelOptions([]);
+    setModelsMsg('');
+  }, [draft?.llm.api_base]);
+
   function update(section: string, key: string, value: unknown) {
     setDraft(prev => prev ? { ...prev, [section]: { ...(prev as Record<string, unknown>)[section] as Record<string, unknown>, [key]: value } } : prev);
+  }
+  async function loadModels() {
+    if (!draft) return;
+    setModelsBusy(true); setModelsMsg('');
+    try {
+      const apiBase = draft.llm.api_base?.trim();
+      const query = apiBase ? `?api_base=${encodeURIComponent(apiBase)}` : '';
+      const data = await apiGet<LLMModelsResponse>(`/api/settings/models${query}`);
+      setModelOptions(data.models);
+      setModelsMsg(data.models.length ? `${data.models.length} model alındı.` : 'Bu API model listesi döndürmedi.');
+    } catch (e) { setModelsMsg(e instanceof Error ? e.message : 'Model listesi alınamadı.'); }
+    finally { setModelsBusy(false); }
   }
   async function save() {
     if (!draft) return; setBusy(true);
@@ -1931,6 +1953,8 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const inputCls = 'w-full rounded border bg-paper px-2.5 py-2 text-xs outline-none transition focus:border-ink/50 dark:border-text-primary-dark/15 dark:bg-surface-dark dark:text-text-primary-dark dark:focus:border-text-primary-dark/50';
   const labelCls = 'mb-1 block text-[10px] font-medium uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40';
   const sectionCls = 'text-[11px] font-bold uppercase tracking-[0.13em] text-moss dark:text-brass';
+  const smallButtonCls = 'rounded border border-ink/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink/60 transition hover:border-moss/40 hover:text-moss disabled:cursor-not-allowed disabled:opacity-50 dark:border-text-primary-dark/15 dark:text-text-primary-dark/60 dark:hover:border-brass/40 dark:hover:text-brass';
+  const selectedKnownModel = modelOptions.some(model => model.id === draft?.llm.model) ? draft?.llm.model ?? '' : '';
 
   void dark;
 
@@ -1950,14 +1974,36 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
           <fieldset>
             <legend className={sectionCls}>LLM Sağlayıcı (OpenRouter)</legend>
             <div className="mt-2 space-y-3">
-              <label className="block">
-                <span className={labelCls}>Model {draft?.llm.model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.llm.model_source === 'env'} value={draft?.llm.model ?? ''} onChange={e => update('llm', 'model', e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+              <div className="block">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className={`${labelCls} mb-0`}>Model {draft?.llm.model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <button className={smallButtonCls} type="button" onClick={loadModels} disabled={!draft || modelsBusy}>
+                    {modelsBusy ? 'Alınıyor' : 'Modelleri Getir'}
+                  </button>
+                </div>
+                <input className={inputCls} list={modelOptions.length ? 'llm-model-options' : undefined} readOnly={draft?.llm.model_source === 'env'} value={draft?.llm.model ?? ''} onChange={e => update('llm', 'model', e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+                {modelOptions.length > 0 && (
+                  <datalist id="llm-model-options">
+                    {modelOptions.map(model => <option key={model.id} value={model.id}>{model.name ?? model.id}</option>)}
+                  </datalist>
+                )}
+                {modelOptions.length > 0 && (
+                  <select className={`${inputCls} mt-2`} disabled={draft?.llm.model_source === 'env'} value={selectedKnownModel} onChange={e => { if (e.target.value) update('llm', 'model', e.target.value); }}>
+                    <option value="">Listeden model seç</option>
+                    {modelOptions.map(model => (
+                      <option key={model.id} value={model.id}>
+                        {model.name && model.name !== model.id ? `${model.name} (${model.id})` : model.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {modelsMsg && <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">{modelsMsg}</p>}
                 {draft?.llm.model_source === 'env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>}
-              </label>
+              </div>
               <label className="block">
                 <span className={labelCls}>API Base {draft?.llm.api_base_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1" />
+                <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1 veya .../chat/completions" />
+                <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">Base URL girilirse <code>/chat/completions</code> eklenir; tam endpoint girilirse aynen kullanılır.</p>
               </label>
               <label className="block">
                 <span className={labelCls}>API Key</span>

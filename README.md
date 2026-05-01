@@ -120,6 +120,7 @@ Büyük veri setlerinde görseller otomatik olarak sınırlı sayıda belgeyle �
 | `PATCH` | `/api/pairs/{id}` | Pair durumunu güncelle |
 | `GET` | `/api/settings` | Ayarları oku |
 | `PUT` | `/api/settings` | Ayarları güncelle |
+| `GET` | `/api/settings/models` | LLM API model listesini oku |
 
 ## Komutlar
 

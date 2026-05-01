@@ -15,7 +15,7 @@ Optional overrides (lock UI/database values when set):
 | Variable | Effect |
 |----------|--------|
 | `KOPYA_TESPIT_LLM_MODEL` | Forces LLM model id |
-| `KOPYA_TESPIT_LLM_API_BASE` | OpenRouter-compatible base URL |
+| `KOPYA_TESPIT_LLM_API_BASE` | OpenRouter/OpenAI-compatible base URL or full `/chat/completions` URL |
 | `KOPYA_TESPIT_LLM_MAX_TOKENS`, `KOPYA_TESPIT_LLM_TEMPERATURE` | Generation limits |
 | `KOPYA_TESPIT_LLM_FULL_AI_MAX_CHARS_PER_SUBMISSION` | Truncation per file in full-AI mode |
 | `KOPYA_TESPIT_LLM_MAX_RETRIES`, `KOPYA_TESPIT_LLM_RETRY_*`, `KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS` | Retry/backoff on 429 |

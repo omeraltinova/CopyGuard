@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from backend.core.scoring import hybrid_similarity_score, risk_band
@@ -9,7 +9,11 @@ from backend.json_util import json_loads_dict_default, json_loads_list_default
 
 
 def iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value else None
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
 
 
 def serialize_course(course: Course, assignment_count: int = 0) -> dict[str, Any]:

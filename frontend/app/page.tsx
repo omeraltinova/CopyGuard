@@ -107,8 +107,8 @@ const LLM_PROVIDER_PRESETS: LLMProviderPreset[] = [
   { id: 'openai', label: 'OpenAI', apiBase: 'https://api.openai.com/v1', protocol: 'OpenAI', note: 'GPT modelleri ve /models listesi' },
   { id: 'anthropic', label: 'Claude', apiBase: 'https://api.anthropic.com/v1', protocol: 'Anthropic', note: 'Claude Messages API' },
   { id: 'gemini', label: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', protocol: 'OpenAI uyumlu', note: 'Google Gemini OpenAI uyumlu endpoint' },
-  { id: 'custom_openai', label: 'Custom OpenAI', apiBase: null, protocol: 'OpenAI uyumlu', note: 'Kendi /v1 veya /chat/completions URL adresiniz' },
-  { id: 'custom_anthropic', label: 'Custom Anthropic', apiBase: null, protocol: 'Anthropic', note: 'Kendi /v1 veya /messages URL adresiniz' },
+  { id: 'custom_openai', label: 'Özel OpenAI', apiBase: null, protocol: 'OpenAI uyumlu', note: 'Kendi /v1 veya /chat/completions URL adresiniz' },
+  { id: 'custom_anthropic', label: 'Özel Anthropic', apiBase: null, protocol: 'Anthropic', note: 'Kendi /v1 veya /messages URL adresiniz' },
 ];
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
@@ -267,8 +267,11 @@ export default function Home() {
     () => buildWorkflowSteps(selectedCourse, assignment, runs, pairs),
     [assignment, pairs, runs, selectedCourse]
   );
-  const hasAnyAssignment = courses.some(course => course.assignment_count > 0 || (course.assignments ?? []).length > 0);
-  const showWorkflowRail = courses.length === 0 || !hasAnyAssignment;
+  const selectedCourseAssignmentCount = selectedCourse?.assignment_count ?? selectedCourse?.assignments?.length ?? 0;
+  const workflowHasIncompleteSteps = workflowSteps.some(step => step.status !== 'done');
+  const showWorkflowRail = workflowHasIncompleteSteps && (
+    courses.length === 0 || Boolean(assignment) || Boolean(selectedCourse && selectedCourseAssignmentCount === 0)
+  );
   /** Toplu seçim açık ve en az bir dosya seçiliyken sol menü ödev aksiyonları görünsün. */
   const showHomeworkRowActions =
     submissionsList.length > 0 && submissionBulkMode && selectedSubmissionIds.size > 0;
@@ -582,10 +585,10 @@ export default function Home() {
             <button
               className="rounded bg-ink px-3 py-1.5 text-[11px] font-medium text-paper transition hover:bg-ink/80 dark:bg-text-primary-dark dark:text-surface-dark dark:hover:opacity-80"
               onClick={async () => {
-                try { const r = await apiGet<{ ok: boolean }>('/api/health'); setMessage(r.ok ? 'Health: OK' : 'Health: FAIL'); }
-                catch { setError('Health: bağlantı yok'); }
+                try { const r = await apiGet<{ ok: boolean }>('/api/health'); setMessage(r.ok ? 'Sunucu: OK' : 'Sunucu: hata'); }
+                catch { setError('Sunucu bağlantısı yok'); }
               }}>
-              Health
+              Durum
             </button>
           </div>
         </div>
@@ -866,7 +869,7 @@ export default function Home() {
 
                         {([
                           ['full_ai', 'Tam AI', 'Her dosya çiftini doğrudan seçili LLM modeline gönderir; daha yavaş ve maliyetlidir.'],
-                          ['both', 'İkisini karşılaştır', 'Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını karşılaştır.'],
+                          ['both', 'İkisini karşılaştır', 'Hibrit ve Tam AI analiz oturumlarını ayrı kaydeder; sonuç farklarını karşılaştır.'],
                         ] as [AnalysisMode, string, string][]).map(([mode, label, desc]) => (
                           <button key={mode} type="button"
                             className={`rounded border px-3 py-2 text-left transition ${analysisMode === mode ? 'border-ember bg-ember/10 dark:border-ember/70 dark:bg-ember/15' : 'border-ink/10 bg-paper hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25'}`}
@@ -1197,7 +1200,7 @@ function ReviewTriageSummary({
     { key: 'definite_copy', label: 'Yüksek olasılık', desc: 'Önce bunlara bakın', tone: 'ember' },
     { key: 'copy_candidate', label: 'Kopya adayı', desc: 'İnceleme gerektirir', tone: 'brass' },
     { key: 'unreviewed', label: 'İncelenmemiş', desc: 'Kuyrukta bekliyor', tone: 'ink' },
-    { key: 'flagged', label: 'Flagli', desc: 'Elle işaretlenenler', tone: 'moss' },
+    { key: 'flagged', label: 'İşaretli', desc: 'Elle seçilenler', tone: 'moss' },
   ];
 
   return (
@@ -1291,15 +1294,15 @@ function ReportCenter({
 
       <div className="grid gap-2 sm:grid-cols-2">
         <ReportAction href={`${assignmentBase}/report.html${runQuery}`} label="HTML rapor" desc="Genel inceleme sayfası" external />
-        <ReportAction href={`${assignmentBase}/report.csv${runQuery}`} label="Pair scores CSV" desc="Tüm çift skorları" />
-        <ReportAction href={`${assignmentBase}/high-risk-pairs.csv${runQuery}`} label="High-risk CSV" desc="Yüksek riskli çiftler" />
+        <ReportAction href={`${assignmentBase}/report.csv${runQuery}`} label="Çift skorları CSV" desc="Tüm çift skorları" />
+        <ReportAction href={`${assignmentBase}/high-risk-pairs.csv${runQuery}`} label="Yüksek risk CSV" desc="Yüksek riskli çiftler" />
         <ReportAction href={`${assignmentBase}/per-document-summary.csv${runQuery}`} label="Belge özeti CSV" desc="Konu ve komşular" />
       </div>
 
       <div className="mt-3 overflow-hidden rounded border border-ink/10 bg-paper/55 dark:border-text-primary-dark/10 dark:bg-surface-dark/45">
-        <VisualExportRow title="Semantic heatmap" desc="Benzerlik matrisi" table={`${visualBase}/semantic-heatmap.table.html${runQuery}`} svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
+        <VisualExportRow title="Semantik ısı haritası" desc="Benzerlik matrisi" table={`${visualBase}/semantic-heatmap.table.html${runQuery}`} svg={`${visualBase}/semantic-heatmap.svg${runQuery}`} png={`${visualBase}/semantic-heatmap.png${runQuery}`} />
         <VisualExportRow title="Konu dağılımı" desc="Cluster başına belge" table={`${visualBase}/topic-distribution.table.html${runQuery}`} svg={`${visualBase}/topic-distribution.svg${runQuery}`} png={`${visualBase}/topic-distribution.png${runQuery}`} />
-        <VisualExportRow title="Cluster plot" desc="PCA yerleşimi" table={`${visualBase}/cluster-plot.table.html${runQuery}`} svg={`${visualBase}/cluster-plot.svg${runQuery}`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
+        <VisualExportRow title="Küme grafiği" desc="PCA yerleşimi" table={`${visualBase}/cluster-plot.table.html${runQuery}`} svg={`${visualBase}/cluster-plot.svg${runQuery}`} png={`${visualBase}/cluster-plot.png${runQuery}`} />
         <VisualExportRow title="Dendrogram" desc="Hiyerarşik ağaç" table={`${visualBase}/dendrogram.table.html${runQuery}`} svg={`${visualBase}/dendrogram.svg${runQuery}`} png={`${visualBase}/dendrogram.png${runQuery}`} />
       </div>
     </section>
@@ -1407,7 +1410,7 @@ function RunAccordionItem({
                   </div>
                   <div className="space-y-1 text-[11px] text-ink/45 dark:text-text-primary-dark/45">
                     <p><strong>Yüksek olasılık:</strong> Kelime kopyası veya çok güçlü skor; nihai karar için inceleme gerekir.</p>
-                    <p><strong>Kopya adayı:</strong> Flagli, MinHash ≥ %30, embedding ≥ %70 veya AI kopya/paraphrase.</p>
+                    <p><strong>Kopya adayı:</strong> İşaretli, MinHash ≥ %30, embedding ≥ %70 veya AI kopya/paraphrase.</p>
                   </div>
                 </div>
               )}
@@ -1489,7 +1492,7 @@ function PairCard({ pair, onOpen, onUpdate }: {
         <button
           className={`rounded px-3 py-1.5 text-xs font-medium transition ${pair.flagged ? 'bg-ember text-paper dark:bg-ember/80 dark:text-text-primary-dark' : 'bg-ink text-paper dark:bg-text-primary-dark dark:text-surface-dark'}`}
           onClick={() => onUpdate(pair.id, { flagged: !pair.flagged })}>
-          <Flag className="mr-1 inline h-3 w-3" />{pair.flagged ? 'Flagli' : 'Flag'}
+          <Flag className="mr-1 inline h-3 w-3" />{pair.flagged ? 'İşaretli' : 'İşaretle'}
         </button>
       </div>
     </div>
@@ -2265,11 +2268,11 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
             <div className="mt-2 space-y-4">
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="block">
-                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <span className={labelCls}>Maks. token {draft?.llm.max_tokens_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
                   <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source === 'env'} value={draft?.llm.max_tokens ?? 1000} onChange={e => update('llm', 'max_tokens', Number(e.target.value))} />
                 </label>
                 <label className="block">
-                  <span className={labelCls}>Temp {draft?.llm.temperature_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <span className={labelCls}>Sıcaklık {draft?.llm.temperature_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
                   <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source === 'env'} value={draft?.llm.temperature ?? 0} onChange={e => update('llm', 'temperature', Number(e.target.value))} />
                 </label>
                 <label className="block sm:col-span-2">
@@ -2308,21 +2311,22 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
 /* ================================================================== */
 
 function WorkflowRail({ steps }: { steps: WorkflowStep[] }) {
+  const visibleSteps = steps.filter(step => step.status !== 'done');
+  if (visibleSteps.length === 0) return null;
   return (
     <section className="rounded-lg border border-ink/10 bg-parchment/35 px-3 py-3 shadow-sm dark:border-text-primary-dark/10 dark:bg-panel-dark/35" aria-label="İş akışı">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-[10px] font-bold uppercase tracking-[0.16em] text-moss dark:text-brass">İş Akışı</h2>
-        <span className="hidden text-[10px] text-ink/45 dark:text-text-primary-dark/45 sm:inline">Ders seç, yükle, analiz et, incele, raporla</span>
+        <h2 className="text-[10px] font-bold uppercase tracking-[0.16em] text-moss dark:text-brass">Sıradaki adımlar</h2>
+        <span className="hidden text-[10px] text-ink/45 dark:text-text-primary-dark/45 sm:inline">Tamamlanan adımlar burada tekrar gösterilmez</span>
       </div>
       <div className="flex gap-2 overflow-x-auto pb-0.5">
-        {steps.map((step, index) => {
-          const done = step.status === 'done';
+        {visibleSteps.map((step, index) => {
           const active = step.status === 'active';
           return (
-            <div key={step.label} className={`min-w-[9.25rem] flex-1 rounded border px-3 py-2 transition ${done ? 'border-moss/30 bg-moss/10 text-moss dark:border-moss/45 dark:bg-moss/15' : active ? 'border-ember/35 bg-ember/10 text-ember dark:border-ember/55 dark:bg-ember/15' : 'border-ink/10 bg-paper/55 text-ink/45 dark:border-text-primary-dark/10 dark:bg-surface-dark/55 dark:text-text-primary-dark/45'}`}>
+            <div key={step.label} className={`min-w-[9.25rem] flex-1 rounded border px-3 py-2 transition ${active ? 'border-ember/35 bg-ember/10 text-ember dark:border-ember/55 dark:bg-ember/15' : 'border-ink/10 bg-paper/55 text-ink/45 dark:border-text-primary-dark/10 dark:bg-surface-dark/55 dark:text-text-primary-dark/45'}`}>
               <div className="flex items-center gap-2">
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-moss text-paper dark:bg-moss/80' : active ? 'bg-ember text-paper dark:bg-ember/80' : 'bg-ink/10 text-ink/45 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/45'}`}>
-                  {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : index + 1}
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${active ? 'bg-ember text-paper dark:bg-ember/80' : 'bg-ink/10 text-ink/45 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/45'}`}>
+                  {index + 1}
                 </span>
                 <span className="text-xs font-bold">{step.label}</span>
               </div>
@@ -2432,13 +2436,14 @@ function buildWorkflowSteps(
   const enoughFiles = (assignment?.submission_count ?? 0) >= 2;
   const hasRun = runs.length > 0;
   const hasCompletedRun = runs.some(run => run.status === 'completed') || assignment?.status === 'completed';
+  const reviewComplete = !hasCompletedRun || pairs.length === 0 || pairs.every(pair => pair.reviewed || pair.flagged);
   const hasReviewAction = pairs.some(pair => pair.reviewed || pair.flagged);
   const definitions = [
     { label: 'Ders seç', hint: course?.name ?? 'Sol menüden ders seçin', complete: Boolean(course) },
-    { label: 'Ödev seç', hint: assignment?.title ?? 'Ders altında ödev seçin', complete: Boolean(assignment) },
+    { label: 'Ödev ekle', hint: assignment?.title ?? 'Bu ders için ilk ödevi oluşturun', complete: Boolean(assignment) },
     { label: 'Dosya yükle', hint: enoughFiles ? `${assignment?.submission_count ?? 0} dosya hazır` : 'En az 2 dosya gerekli', complete: enoughFiles },
     { label: 'Analiz başlat', hint: hasCompletedRun ? `${runs.length} analiz oturumu` : 'Analiz bekleniyor', complete: hasRun },
-    { label: 'Çiftleri incele', hint: pairs.length ? `${pairs.length} çift listeleniyor` : 'Analiz sonrası açılır', complete: hasReviewAction },
+    { label: 'Çiftleri incele', hint: hasReviewAction ? 'İnceleme başladı' : pairs.length ? `${pairs.length} çift incelenmeyi bekliyor` : 'Analiz sonrası açılır', complete: reviewComplete },
     { label: 'Rapor al', hint: hasCompletedRun ? 'Raporlar hazır' : 'Tamamlanan analiz gerekli', complete: hasCompletedRun },
   ];
   const firstIncomplete = definitions.findIndex(item => !item.complete);
@@ -2501,7 +2506,7 @@ const PAIR_FILTERS: { key: PairFilter; label: string }[] = [
   { key: 'ai_copy', label: 'AI kopya' },
   { key: 'strong_exact', label: 'Birebir güçlü' },
   { key: 'strong_semantic', label: 'Anlamsal güçlü' },
-  { key: 'flagged', label: 'Flagli' },
+  { key: 'flagged', label: 'İşaretli' },
   { key: 'unreviewed', label: 'İncelenmemiş' },
 ];
 

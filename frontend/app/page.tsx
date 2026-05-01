@@ -99,6 +99,8 @@ type LLMProviderPreset = {
   protocol: string;
   note: string;
 };
+type WorkflowStep = { label: string; hint: string; status: 'done' | 'active' | 'waiting' };
+type SettingsTab = 'llm' | 'model' | 'thresholds' | 'scoring' | 'local' | 'advanced';
 
 const LLM_PROVIDER_PRESETS: LLMProviderPreset[] = [
   { id: 'openrouter', label: 'OpenRouter', apiBase: 'https://openrouter.ai/api/v1', protocol: 'OpenAI uyumlu', note: 'Tek anahtarla çoklu model kataloğu' },
@@ -107,6 +109,15 @@ const LLM_PROVIDER_PRESETS: LLMProviderPreset[] = [
   { id: 'gemini', label: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', protocol: 'OpenAI uyumlu', note: 'Google Gemini OpenAI uyumlu endpoint' },
   { id: 'custom_openai', label: 'Custom OpenAI', apiBase: null, protocol: 'OpenAI uyumlu', note: 'Kendi /v1 veya /chat/completions URL adresiniz' },
   { id: 'custom_anthropic', label: 'Custom Anthropic', apiBase: null, protocol: 'Anthropic', note: 'Kendi /v1 veya /messages URL adresiniz' },
+];
+
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'llm', label: 'LLM' },
+  { id: 'model', label: 'Model' },
+  { id: 'thresholds', label: 'Eşikler' },
+  { id: 'scoring', label: 'Skor' },
+  { id: 'local', label: 'Yerel' },
+  { id: 'advanced', label: 'Gelişmiş' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -252,6 +263,12 @@ export default function Home() {
   const selectedCourse = useMemo(() => courses.find(c => c.id === selectedCourseId), [courses, selectedCourseId]);
   const pairStats = getPairStats(pairs);
   const visiblePairs = pairs.filter(pair => filterPair(pair, pairFilter));
+  const workflowSteps = useMemo(
+    () => buildWorkflowSteps(selectedCourse, assignment, runs, pairs),
+    [assignment, pairs, runs, selectedCourse]
+  );
+  const hasAnyAssignment = courses.some(course => course.assignment_count > 0 || (course.assignments ?? []).length > 0);
+  const showWorkflowRail = courses.length === 0 || !hasAnyAssignment;
   /** Toplu seçim açık ve en az bir dosya seçiliyken sol menü ödev aksiyonları görünsün. */
   const showHomeworkRowActions =
     submissionsList.length > 0 && submissionBulkMode && selectedSubmissionIds.size > 0;
@@ -673,8 +690,8 @@ export default function Home() {
                         <span className="ml-1.5 shrink-0 rounded-full bg-ink/10 px-1.5 py-0.5 text-[10px] tabular-nums dark:bg-text-primary-dark/10">{course.assignment_count}</span>
                       </button>
                     )}
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => { ev.stopPropagation(); setEditCourseId(course.id); setEditCourseName(course.name); }} title="Yeniden adlandır"><Pencil className="h-3 w-3" /></button>
-                    <button className="mr-0.5 hidden shrink-0 rounded p-1 text-ink/30 transition hover:text-ember group-hover:block dark:text-text-primary-dark/30 dark:hover:text-ember" onClick={ev => void deleteCourse(course.id, ev)} title="Sil"><Trash2 className="h-3 w-3" /></button>
+                    <button className="mr-0.5 flex shrink-0 rounded p-2 text-ink/35 transition hover:text-ember sm:hidden sm:p-1 sm:text-ink/30 sm:group-hover:flex dark:text-text-primary-dark/35 dark:hover:text-ember sm:dark:text-text-primary-dark/30" onClick={ev => { ev.stopPropagation(); setEditCourseId(course.id); setEditCourseName(course.name); }} title="Yeniden adlandır"><Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" /></button>
+                    <button className="mr-0.5 flex shrink-0 rounded p-2 text-ink/35 transition hover:text-ember sm:hidden sm:p-1 sm:text-ink/30 sm:group-hover:flex dark:text-text-primary-dark/35 dark:hover:text-ember sm:dark:text-text-primary-dark/30" onClick={ev => void deleteCourse(course.id, ev)} title="Sil"><Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" /></button>
                   </div>
                 ))}
               </div>
@@ -711,8 +728,8 @@ export default function Home() {
                     )}
                     <button
                       type="button"
-                      className={`mr-0.5 shrink-0 rounded p-1 text-ink/30 transition hover:text-ember dark:text-text-primary-dark/30 dark:hover:text-ember ${
-                        showHomeworkRowActions ? 'block' : 'hidden group-hover:block'
+                      className={`mr-0.5 shrink-0 rounded p-2 text-ink/35 transition hover:text-ember sm:p-1 sm:text-ink/30 dark:text-text-primary-dark/35 dark:hover:text-ember sm:dark:text-text-primary-dark/30 ${
+                        showHomeworkRowActions ? 'block' : 'block sm:hidden sm:group-hover:block'
                       }`}
                       onClick={ev => {
                         ev.stopPropagation();
@@ -721,17 +738,17 @@ export default function Home() {
                       }}
                       title="Yeniden adlandır"
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </button>
                     <button
                       type="button"
-                      className={`mr-0.5 shrink-0 rounded p-1 text-ink/30 transition hover:text-ember dark:text-text-primary-dark/30 dark:hover:text-ember ${
-                        showHomeworkRowActions ? 'block' : 'hidden group-hover:block'
+                      className={`mr-0.5 shrink-0 rounded p-2 text-ink/35 transition hover:text-ember sm:p-1 sm:text-ink/30 dark:text-text-primary-dark/35 dark:hover:text-ember sm:dark:text-text-primary-dark/30 ${
+                        showHomeworkRowActions ? 'block' : 'block sm:hidden sm:group-hover:block'
                       }`}
                       onClick={ev => void deleteAssignment(item.id, ev)}
                       title="Sil"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                     </button>
                   </div>
                 ))}
@@ -749,6 +766,7 @@ export default function Home() {
         {/* MAIN CONTENT */}
         <section className="min-w-0 p-4 lg:p-6">
           <div className="space-y-5">
+            {showWorkflowRail && <WorkflowRail steps={workflowSteps} />}
             <section className="space-y-5">
               {/* Upload & Analyze */}
               <Panel title={assignment ? 'Dosya yükle ve analiz et' : (selectedCourse ? selectedCourse.name : 'Hoş geldin')}>
@@ -1020,7 +1038,14 @@ export default function Home() {
                 ) : runs.length === 0 && pairs.length === 0 ? (
                   <EmptyState text="Analiz tamamlanınca her oturum kendi bölümünde listelenir." />
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
+                    {pairStats && pairs.length > 0 && (
+                      <ReviewTriageSummary
+                        stats={pairStats}
+                        activeFilter={pairFilter}
+                        onFilterChange={setPairFilter}
+                      />
+                    )}
                     {runs.map(run => (
                       <RunAccordionItem
                         key={run.id}
@@ -1154,6 +1179,72 @@ function CourseSuspicionOverview({
         </div>
       )}
     </div>
+  );
+}
+
+function ReviewTriageSummary({
+  stats,
+  activeFilter,
+  onFilterChange,
+}: {
+  stats: Record<PairFilter, number>;
+  activeFilter: PairFilter;
+  onFilterChange: (filter: PairFilter) => void;
+}) {
+  const reviewed = Math.max(0, stats.all - stats.unreviewed);
+  const reviewedPct = stats.all ? Math.round((reviewed / stats.all) * 100) : 0;
+  const primaryFilters: { key: PairFilter; label: string; desc: string; tone: 'ember' | 'brass' | 'moss' | 'ink' }[] = [
+    { key: 'definite_copy', label: 'Yüksek olasılık', desc: 'Önce bunlara bakın', tone: 'ember' },
+    { key: 'copy_candidate', label: 'Kopya adayı', desc: 'İnceleme gerektirir', tone: 'brass' },
+    { key: 'unreviewed', label: 'İncelenmemiş', desc: 'Kuyrukta bekliyor', tone: 'ink' },
+    { key: 'flagged', label: 'Flagli', desc: 'Elle işaretlenenler', tone: 'moss' },
+  ];
+
+  return (
+    <section className="rounded-lg border border-ink/10 bg-parchment/35 p-3 dark:border-text-primary-dark/10 dark:bg-panel-dark/35" aria-label="İnceleme özeti">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
+          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-moss dark:text-brass">İnceleme kuyruğu</p>
+          <h3 className="mt-1 text-base font-bold tracking-[-0.03em]">Önceliği yüksek çiftlerden başlayın</h3>
+          <p className="mt-1 text-xs text-ink/55 dark:text-text-primary-dark/55">
+            {stats.all} çiftin {reviewed} tanesi incelendi. Kalanları risk ve kanıt gücüne göre filtreleyin.
+          </p>
+        </div>
+        <div className="min-w-[11rem] rounded border border-ink/10 bg-paper/70 p-2.5 dark:border-text-primary-dark/10 dark:bg-surface-dark/60">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.12em] text-ink/45 dark:text-text-primary-dark/45">
+            <span>İlerleme</span>
+            <span>%{reviewedPct}</span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink/10 dark:bg-text-primary-dark/10">
+            <div className="h-full rounded-full bg-moss transition-all dark:bg-moss/80" style={{ width: `${reviewedPct}%` }} />
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {primaryFilters.map(item => {
+          const active = activeFilter === item.key;
+          const toneClass = item.tone === 'ember'
+            ? 'text-ember'
+            : item.tone === 'brass'
+              ? 'text-brass'
+              : item.tone === 'moss'
+                ? 'text-moss dark:text-brass'
+                : 'text-ink/70 dark:text-text-primary-dark/70';
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={`rounded border px-3 py-2.5 text-left transition ${active ? 'border-ink bg-paper dark:border-text-primary-dark dark:bg-surface-dark' : 'border-ink/10 bg-paper/45 hover:border-ink/25 hover:bg-paper dark:border-text-primary-dark/10 dark:bg-surface-dark/35 dark:hover:border-text-primary-dark/25 dark:hover:bg-surface-dark'}`}
+              onClick={() => onFilterChange(item.key)}
+            >
+              <span className={`block text-lg font-bold tabular-nums ${toneClass}`}>{stats[item.key]}</span>
+              <span className="mt-0.5 block text-xs font-bold">{item.label}</span>
+              <span className="mt-0.5 block text-[10px] text-ink/45 dark:text-text-primary-dark/45">{item.desc}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -1555,7 +1646,7 @@ function SubmissionPreviewModal({
   return (
     <div
       ref={overlay}
-      className="fixed inset-0 z-[52] flex items-start justify-center overflow-y-auto bg-black/45 px-3 pb-10 pt-[8vh] backdrop-blur-sm sm:px-4"
+      className="fixed inset-0 z-[52] flex items-start justify-center overflow-y-auto bg-black/45 px-3 pb-4 pt-4 backdrop-blur-sm sm:px-4 sm:pb-10 sm:pt-[8vh]"
       onClick={e => {
         if (e.target === overlay.current) onClose();
       }}
@@ -1575,7 +1666,7 @@ function SubmissionPreviewModal({
           </div>
           <button
             type="button"
-            className="rounded p-1.5 text-ink/40 transition hover:bg-ink/5 hover:text-ink dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
+            className="flex h-9 w-9 items-center justify-center rounded text-ink/40 transition hover:bg-ink/5 hover:text-ink dark:text-text-primary-dark/40 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
             onClick={onClose}
           >
             <X className="h-4 w-4" />
@@ -1586,7 +1677,7 @@ function SubmissionPreviewModal({
           <div className="flex shrink-0 gap-1 border-b border-ink/10 px-3 pb-0 pt-2 dark:border-text-primary-dark/10">
             <button
               type="button"
-              className={`rounded-t px-3 py-1.5 text-[11px] font-semibold transition ${
+                  className={`min-h-9 rounded-t px-3 py-1.5 text-[11px] font-semibold transition ${
                 tab === 'text'
                   ? 'bg-parchment text-ink dark:bg-panel-dark dark:text-text-primary-dark'
                   : 'text-ink/45 hover:bg-ink/5 dark:text-text-primary-dark/45 dark:hover:bg-text-primary-dark/10'
@@ -1597,7 +1688,7 @@ function SubmissionPreviewModal({
             </button>
             <button
               type="button"
-              className={`rounded-t px-3 py-1.5 text-[11px] font-semibold transition ${
+              className={`min-h-9 rounded-t px-3 py-1.5 text-[11px] font-semibold transition ${
                 tab === 'pdf'
                   ? 'bg-parchment text-ink dark:bg-panel-dark dark:text-text-primary-dark'
                   : 'text-ink/45 hover:bg-ink/5 dark:text-text-primary-dark/45 dark:hover:bg-text-primary-dark/10'
@@ -1643,13 +1734,13 @@ function SubmissionPreviewModal({
               <a
                 href={`/api/submissions/${detail.id}/download`}
                 download={detail.filename}
-                className="rounded border border-ink/15 px-3 py-2 text-[11px] font-semibold transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10"
+                className="rounded border border-ink/15 px-3 py-2.5 text-[11px] font-semibold transition hover:bg-ink/5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark/10"
               >
                 Ham dosyayı indir
               </a>
               <button
                 type="button"
-                className="rounded bg-ink px-4 py-2 text-[11px] font-semibold text-paper transition hover:opacity-90 dark:bg-text-primary-dark dark:text-surface-dark"
+                className="rounded bg-ink px-4 py-2.5 text-[11px] font-semibold text-paper transition hover:opacity-90 dark:bg-text-primary-dark dark:text-surface-dark"
                 onClick={onClose}
               >
                 Kapat
@@ -1696,7 +1787,7 @@ function SubmissionsListModal({
 
   return (
     <div
-      className="fixed inset-0 z-[52] flex items-start justify-center overflow-y-auto bg-black/45 px-3 pb-10 pt-[6vh] backdrop-blur-sm sm:px-4"
+      className="fixed inset-0 z-[52] flex items-start justify-center overflow-y-auto bg-black/45 px-3 pb-4 pt-4 backdrop-blur-sm sm:px-4 sm:pb-10 sm:pt-[6vh]"
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-xl border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark" style={{ maxHeight: '80vh' }}>
@@ -1708,7 +1799,7 @@ function SubmissionsListModal({
           </div>
           <button
             type="button"
-            className="rounded p-1.5 text-ink/50 transition hover:bg-ink/8 hover:text-ink dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
+            className="flex h-9 w-9 items-center justify-center rounded text-ink/50 transition hover:bg-ink/8 hover:text-ink dark:text-text-primary-dark/50 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark"
             onClick={onClose}
           >
             <X className="h-4 w-4" />
@@ -1725,7 +1816,7 @@ function SubmissionsListModal({
               placeholder="Ad veya dosya adı ara…"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              className="w-full rounded border border-ink/15 bg-parchment/40 py-1.5 pl-8 pr-3 text-[12px] outline-none focus:border-ink/40 dark:border-text-primary-dark/15 dark:bg-panel-dark/40 dark:text-text-primary-dark dark:focus:border-text-primary-dark/40"
+              className="w-full rounded border border-ink/15 bg-parchment/40 py-2.5 pl-8 pr-3 text-[12px] outline-none focus:border-ink/40 dark:border-text-primary-dark/15 dark:bg-panel-dark/40 dark:text-text-primary-dark dark:focus:border-text-primary-dark/40"
             />
           </div>
         </div>
@@ -1737,7 +1828,7 @@ function SubmissionsListModal({
           ) : (
             <div className="divide-y divide-ink/8 dark:divide-text-primary-dark/8">
               {filtered.map(sub => (
-                <div key={sub.id} className="flex items-center gap-2 px-3 py-2 hover:bg-ink/[0.025] dark:hover:bg-text-primary-dark/[0.04]">
+                <div key={sub.id} className="flex items-center gap-2 px-3 py-2.5 hover:bg-ink/[0.025] dark:hover:bg-text-primary-dark/[0.04]">
                   {bulkMode && (
                     <input
                       type="checkbox"
@@ -1748,7 +1839,7 @@ function SubmissionsListModal({
                   )}
                   <button
                     type="button"
-                    className="min-w-0 flex-1 text-left"
+                    className="min-h-11 min-w-0 flex-1 text-left"
                     onClick={() => { onOpenPreview(sub.id); onClose(); }}
                   >
                     <p className="truncate text-[12px] font-medium">{sub.student_name}</p>
@@ -1922,6 +2013,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const [modelSearch, setModelSearch] = useState('');
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsMsg, setModelsMsg] = useState('');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTab>('llm');
   const overlay = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1984,6 +2076,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const labelCls = 'mb-1 block text-[10px] font-medium uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40';
   const sectionCls = 'text-[11px] font-bold uppercase tracking-[0.13em] text-moss dark:text-brass';
   const smallButtonCls = 'rounded border border-ink/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink/60 transition hover:border-moss/40 hover:text-moss disabled:cursor-not-allowed disabled:opacity-50 dark:border-text-primary-dark/15 dark:text-text-primary-dark/60 dark:hover:border-brass/40 dark:hover:text-brass';
+  const settingsTabCls = 'rounded border px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] transition';
   const selectedProviderId = draft?.llm.provider ?? 'openrouter';
   const selectedProviderPreset = LLM_PROVIDER_PRESETS.find(provider => provider.id === selectedProviderId);
   const apiBaseLocked = draft?.llm.api_base_source === 'env';
@@ -1999,7 +2092,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   void dark;
 
   return (
-    <div ref={overlay} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 pb-10 pt-[12vh] backdrop-blur-sm" onClick={e => { if (e.target === overlay.current) onClose(); }}>
+    <div ref={overlay} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-3 pb-4 pt-4 backdrop-blur-sm sm:px-4 sm:pb-10 sm:pt-[8vh]" onClick={e => { if (e.target === overlay.current) onClose(); }}>
       <div className="w-full max-w-2xl animate-scale-in rounded-lg border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark">
         <div className="flex items-center justify-between border-b border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
           <h2 className="flex items-center gap-2.5 text-sm font-bold">
@@ -2008,15 +2101,26 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
           <button className="rounded p-1 text-ink/40 transition hover:text-ink dark:text-text-primary-dark/40 dark:hover:text-text-primary-dark" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
 
-        <div className="max-h-[60vh] space-y-6 overflow-y-auto px-5 py-4">
+        <div className="max-h-[calc(100vh-10rem)] space-y-6 overflow-y-auto px-4 py-4 sm:max-h-[60vh] sm:px-5">
           {msg && <div className="rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>}
 
-          <fieldset>
+          <div className="flex gap-1.5 overflow-x-auto rounded border border-ink/10 bg-parchment/35 p-1 dark:border-text-primary-dark/10 dark:bg-panel-dark/35" role="tablist" aria-label="Ayar bölümleri">
+            {SETTINGS_TABS.map(tab => {
+              const active = activeSettingsTab === tab.id;
+              return (
+                <button key={tab.id} type="button" role="tab" aria-selected={active} className={`${settingsTabCls} ${active ? 'border-ink bg-paper text-ink dark:border-text-primary-dark dark:bg-surface-dark dark:text-text-primary-dark' : 'border-transparent text-ink/45 hover:bg-paper/70 hover:text-ink dark:text-text-primary-dark/45 dark:hover:bg-surface-dark/70 dark:hover:text-text-primary-dark'}`} onClick={() => setActiveSettingsTab(tab.id)}>
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeSettingsTab === 'llm' && <fieldset>
             <legend className={sectionCls}>LLM Sağlayıcı</legend>
             <div className="mt-2 space-y-4">
               <div>
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className={`${labelCls} mb-0`}>Select Provider</span>
+                  <span className={`${labelCls} mb-0`}>Sağlayıcı seç</span>
                   {selectedProviderPreset && <span className="rounded-full border border-ink/10 px-2 py-0.5 text-[10px] text-ink/45 dark:border-text-primary-dark/10 dark:text-text-primary-dark/45">{selectedProviderPreset.protocol}</span>}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -2035,7 +2139,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 </div>
                 <div className="mt-2 rounded border border-dashed border-ink/15 bg-paper/50 p-2 dark:border-text-primary-dark/15 dark:bg-surface-dark/50">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40">Custom</span>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40">Özel</span>
                     <span className="text-[10px] text-ink/40 dark:text-text-primary-dark/40">URL&apos;yi aşağıda düzenleyin</span>
                   </div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -2057,6 +2161,18 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1 veya .../chat/completions" />
                 <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">OpenAI uyumlu sağlayıcılarda base URL&apos;ye <code>/chat/completions</code> eklenir; Anthropic için <code>/messages</code> kullanılır. Tam endpoint girilirse aynen kullanılır.</p>
               </label>
+              <label className="block">
+                <span className={labelCls}>API Key</span>
+                <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source === 'env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
+                  {settings?.llm.api_key_source === 'env' ? '.env / ortam değişkeninden okunuyor.' : 'Eksik: .env dosyasına KOPYA_TESPIT_LLM_API_KEY veya KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
+                </div>
+              </label>
+            </div>
+          </fieldset>}
+
+          {activeSettingsTab === 'model' && <fieldset>
+            <legend className={sectionCls}>Model Seçimi</legend>
+            <div className="mt-2 space-y-3">
               <div className="block">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className={`${labelCls} mb-0`}>Model {draft?.llm.model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
@@ -2078,7 +2194,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                           <button key={model.id} type="button" disabled={draft?.llm.model_source === 'env'} onClick={() => update('llm', 'model', model.id)} className={`w-full rounded border px-3 py-2 text-left text-xs transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? 'border-moss/45 bg-moss/10 text-moss dark:border-brass/45 dark:bg-brass/10 dark:text-brass' : 'border-transparent text-ink/70 hover:border-ink/10 hover:bg-paper dark:text-text-primary-dark/70 dark:hover:border-text-primary-dark/10 dark:hover:bg-surface-dark'}`}>
                             <span className="block truncate font-semibold">{model.name && model.name !== model.id ? model.name : model.id}</span>
                             {model.name && model.name !== model.id && <span className="mt-0.5 block truncate text-[10px] opacity-70">{model.id}</span>}
-                            {model.context_length && <span className="mt-0.5 block text-[10px] opacity-60">Context: {model.context_length.toLocaleString('tr-TR')}</span>}
+                            {model.context_length && <span className="mt-0.5 block text-[10px] opacity-60">Bağlam: {model.context_length.toLocaleString('tr-TR')}</span>}
                           </button>
                         );
                       }) : <p className="px-2 py-4 text-center text-[11px] text-ink/45 dark:text-text-primary-dark/45">Arama ile eşleşen model yok.</p>}
@@ -2089,30 +2205,10 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 {modelsMsg && <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">{modelsMsg}</p>}
                 {draft?.llm.model_source === 'env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>}
               </div>
-              <label className="block">
-                <span className={labelCls}>API Key</span>
-                <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source === 'env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
-                  {settings?.llm.api_key_source === 'env' ? '.env / ortam değişkeninden okunuyor.' : 'Eksik: .env dosyasına KOPYA_TESPIT_LLM_API_KEY veya KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
-                </div>
-              </label>
-              <div className="flex gap-2">
-                <label className="flex-1">
-                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                  <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source === 'env'} value={draft?.llm.max_tokens ?? 1000} onChange={e => update('llm', 'max_tokens', Number(e.target.value))} />
-                </label>
-                <label className="w-24">
-                  <span className={labelCls}>Temp {draft?.llm.temperature_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                  <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source === 'env'} value={draft?.llm.temperature ?? 0} onChange={e => update('llm', 'temperature', Number(e.target.value))} />
-                </label>
-              </div>
-              <label className="block">
-                <span className={labelCls}>Tam AI karakter limiti {draft?.llm.full_ai_max_chars_per_submission_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} type="number" min="1000" step="1000" readOnly={draft?.llm.full_ai_max_chars_per_submission_source === 'env'} value={draft?.llm.full_ai_max_chars_per_submission ?? 12000} onChange={e => update('llm', 'full_ai_max_chars_per_submission', Number(e.target.value))} />
-              </label>
             </div>
-          </fieldset>
+          </fieldset>}
 
-          <fieldset>
+          {activeSettingsTab === 'local' && <fieldset>
             <legend className={sectionCls}>Embedding (Yerel)</legend>
             <div className="mt-2 space-y-3">
               <label className="block">
@@ -2123,9 +2219,9 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 Embedding her zaman yerel olarak <code>sentence-transformers</code> ile üretilir. İlk çalıştırmada ~2 GB indirilir.
               </p>
             </div>
-          </fieldset>
+          </fieldset>}
 
-          <fieldset>
+          {activeSettingsTab === 'thresholds' && <fieldset>
             <legend className={sectionCls}>Eşik Değerleri</legend>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {([
@@ -2142,9 +2238,9 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
-          <fieldset>
+          {activeSettingsTab === 'scoring' && <fieldset>
             <legend className={sectionCls}>Risk Skoru Ağırlıkları</legend>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {([
@@ -2162,11 +2258,28 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
-          <fieldset>
-            <legend className={sectionCls}>Topic Clustering</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {activeSettingsTab === 'advanced' && <fieldset>
+            <legend className={sectionCls}>Gelişmiş Ayarlar</legend>
+            <div className="mt-2 space-y-4">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="block">
+                  <span className={labelCls}>Max Token {draft?.llm.max_tokens_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" readOnly={draft?.llm.max_tokens_source === 'env'} value={draft?.llm.max_tokens ?? 1000} onChange={e => update('llm', 'max_tokens', Number(e.target.value))} />
+                </label>
+                <label className="block">
+                  <span className={labelCls}>Temp {draft?.llm.temperature_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" step="0.1" min="0" max="1" readOnly={draft?.llm.temperature_source === 'env'} value={draft?.llm.temperature ?? 0} onChange={e => update('llm', 'temperature', Number(e.target.value))} />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className={labelCls}>Tam AI karakter limiti {draft?.llm.full_ai_max_chars_per_submission_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                  <input className={inputCls} type="number" min="1000" step="1000" readOnly={draft?.llm.full_ai_max_chars_per_submission_source === 'env'} value={draft?.llm.full_ai_max_chars_per_submission ?? 12000} onChange={e => update('llm', 'full_ai_max_chars_per_submission', Number(e.target.value))} />
+                </label>
+              </div>
+              <div>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40">Konu Kümeleme</p>
+                <div className="grid gap-2 sm:grid-cols-2">
               <label className="block">
                 <span className={labelCls}>Max K</span>
                 <input className={inputCls} type="number" min="2" max="50" value={draft?.clustering.max_k ?? 10} onChange={e => update('clustering', 'max_k', Number(e.target.value))} />
@@ -2175,8 +2288,10 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                 <span className={labelCls}>Anahtar kelime</span>
                 <input className={inputCls} type="number" min="1" max="20" value={draft?.clustering.top_terms ?? 8} onChange={e => update('clustering', 'top_terms', Number(e.target.value))} />
               </label>
+                </div>
+              </div>
             </div>
-          </fieldset>
+          </fieldset>}
         </div>
 
         <div className="flex gap-2 border-t border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
@@ -2191,6 +2306,34 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
 /* ================================================================== */
 /*  Shared components                                                  */
 /* ================================================================== */
+
+function WorkflowRail({ steps }: { steps: WorkflowStep[] }) {
+  return (
+    <section className="rounded-lg border border-ink/10 bg-parchment/35 px-3 py-3 shadow-sm dark:border-text-primary-dark/10 dark:bg-panel-dark/35" aria-label="İş akışı">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h2 className="text-[10px] font-bold uppercase tracking-[0.16em] text-moss dark:text-brass">İş Akışı</h2>
+        <span className="hidden text-[10px] text-ink/45 dark:text-text-primary-dark/45 sm:inline">Ders seç, yükle, analiz et, incele, raporla</span>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-0.5">
+        {steps.map((step, index) => {
+          const done = step.status === 'done';
+          const active = step.status === 'active';
+          return (
+            <div key={step.label} className={`min-w-[9.25rem] flex-1 rounded border px-3 py-2 transition ${done ? 'border-moss/30 bg-moss/10 text-moss dark:border-moss/45 dark:bg-moss/15' : active ? 'border-ember/35 bg-ember/10 text-ember dark:border-ember/55 dark:bg-ember/15' : 'border-ink/10 bg-paper/55 text-ink/45 dark:border-text-primary-dark/10 dark:bg-surface-dark/55 dark:text-text-primary-dark/45'}`}>
+              <div className="flex items-center gap-2">
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-moss text-paper dark:bg-moss/80' : active ? 'bg-ember text-paper dark:bg-ember/80' : 'bg-ink/10 text-ink/45 dark:bg-text-primary-dark/10 dark:text-text-primary-dark/45'}`}>
+                  {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : index + 1}
+                </span>
+                <span className="text-xs font-bold">{step.label}</span>
+              </div>
+              <p className="mt-1 truncate text-[10px] opacity-70">{step.hint}</p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -2264,13 +2407,13 @@ function RiskBadge({ band, score }: { band: Pair['risk_band']; score: number }) 
 
 function IconBtn({ onClick, title, children, disabled }: { onClick: () => void; title?: string; children: React.ReactNode; disabled?: boolean }) {
   return (
-    <button className="rounded border border-ink/15 p-1.5 transition hover:bg-ink hover:text-paper disabled:opacity-30 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
+    <button className="flex h-9 w-9 items-center justify-center rounded border border-ink/15 transition hover:bg-ink hover:text-paper disabled:opacity-30 sm:h-auto sm:w-auto sm:p-1.5 dark:border-text-primary-dark/15 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
   );
 }
 
 function IconBtnSm({ onClick, title, children, disabled }: { onClick: () => void; title?: string; children: React.ReactNode; disabled?: boolean }) {
   return (
-    <button className="flex h-5 w-5 items-center justify-center rounded border border-ink/20 text-ink/60 transition hover:bg-ink hover:text-paper disabled:opacity-25 dark:border-text-primary-dark/20 dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
+    <button className="flex h-8 w-8 items-center justify-center rounded border border-ink/20 text-ink/60 transition hover:bg-ink hover:text-paper disabled:opacity-25 sm:h-5 sm:w-5 dark:border-text-primary-dark/20 dark:text-text-primary-dark/60 dark:hover:bg-text-primary-dark dark:hover:text-surface-dark" onClick={onClick} title={title} disabled={disabled}>{children}</button>
   );
 }
 
@@ -2279,6 +2422,32 @@ function IconBtnSm({ onClick, title, children, disabled }: { onClick: () => void
 /* ================================================================== */
 
 function formatScore(s: number | null) { return s === null ? '—' : `%${Math.round(s * 100)}`; }
+
+function buildWorkflowSteps(
+  course: Course | undefined,
+  assignment: Assignment | null,
+  runs: AnalysisRun[],
+  pairs: Pair[]
+): WorkflowStep[] {
+  const enoughFiles = (assignment?.submission_count ?? 0) >= 2;
+  const hasRun = runs.length > 0;
+  const hasCompletedRun = runs.some(run => run.status === 'completed') || assignment?.status === 'completed';
+  const hasReviewAction = pairs.some(pair => pair.reviewed || pair.flagged);
+  const definitions = [
+    { label: 'Ders seç', hint: course?.name ?? 'Sol menüden ders seçin', complete: Boolean(course) },
+    { label: 'Ödev seç', hint: assignment?.title ?? 'Ders altında ödev seçin', complete: Boolean(assignment) },
+    { label: 'Dosya yükle', hint: enoughFiles ? `${assignment?.submission_count ?? 0} dosya hazır` : 'En az 2 dosya gerekli', complete: enoughFiles },
+    { label: 'Analiz başlat', hint: hasCompletedRun ? `${runs.length} analiz oturumu` : 'Analiz bekleniyor', complete: hasRun },
+    { label: 'Çiftleri incele', hint: pairs.length ? `${pairs.length} çift listeleniyor` : 'Analiz sonrası açılır', complete: hasReviewAction },
+    { label: 'Rapor al', hint: hasCompletedRun ? 'Raporlar hazır' : 'Tamamlanan analiz gerekli', complete: hasCompletedRun },
+  ];
+  const firstIncomplete = definitions.findIndex(item => !item.complete);
+  return definitions.map((item, index) => ({
+    label: item.label,
+    hint: item.hint,
+    status: item.complete ? 'done' : index === firstIncomplete ? 'active' : 'waiting',
+  }));
+}
 
 function sectionLabel(key: string) {
   const m: Record<string, string> = {

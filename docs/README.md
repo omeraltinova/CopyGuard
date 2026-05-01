@@ -16,6 +16,7 @@ This folder complements the repository root docs. Start here for structured navi
 |-------|----------|
 | [architecture.md](./architecture.md) | Runtime layout, major modules, analysis flow |
 | [configuration.md](./configuration.md) | Environment variables, `~/.kopya-tespit` paths, settings precedence |
+| [ui-update-recommendations.md](./ui-update-recommendations.md) | UI direction, applied tab/workflow changes, remaining improvement backlog |
 
 ## Typical readers
 

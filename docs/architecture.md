@@ -34,7 +34,7 @@ flowchart LR
 | `backend/main.py` | FastAPI app, static mounts (`/_next`, `/assets`), SPA fallback to `index.html` |
 | `backend/api/` | REST: courses, assignments (upload, analyze, SSE), submissions, pairs, settings |
 | `backend/core/` | Document extraction, Turkish normalization, shingling, MinHash, section detection, CLI |
-| `backend/ai/` | Local sentence-transformers embeddings, semantic matching, OpenRouter LLM judge |
+| `backend/ai/` | Local sentence-transformers embeddings, semantic matching, provider-compatible LLM client/judge |
 | `backend/pipeline/` | Orchestrates hybrid vs full-AI analysis and scoring |
 | `backend/db/` | SQLAlchemy models, async session, startup migrations |
 | `frontend/` | Next.js App Router UI; `npm run build` copies output into `backend/static/` |
@@ -45,7 +45,7 @@ flowchart LR
 
 1. **Upload:** Files are stored under `uploads/{assignment_id}/`; text is extracted and section labels detected (`sections_json`).
 2. **Candidates:** MinHash, embeddings, section n-grams, and TF-IDF each propose suspicious pairs; unions form `pair_keys`.
-3. **Scoring:** Per-pair signals are combined into hybrid risk bands (LOW/MED/HIGH); optional LLM classification when triggers fire.
+3. **Scoring:** Per-pair signals are combined into hybrid risk bands (LOW/MED/HIGH); optional LLM classification runs only when enabled and triggers fire.
 4. **Persistence:** `analysis_runs` and `similarity_pairs` store scores, spans, and optional LLM output.
 
 For thresholds, trigger logic, and ER diagram detail, see [PLAN.md](../PLAN.md) §5–6.

@@ -61,14 +61,15 @@ Bu klasörde SQLite veritabanı, yüklenen dosyalar, ayar dosyası ve yerel mode
 1. Sol menüden ders oluşturun veya mevcut dersi seçin.
 2. Ders altında bir ödev oluşturun.
 3. Ödeve `.docx`, `.pdf`, `.pptx`, `.md` veya `.txt` dosyaları yükleyin.
-4. Analiz modunu seçin:
-   - `Hibrit hızlı`: yerel sinyaller ve gerekiyorsa LLM yorumu
+4. Ödev sayfasındaki sekmelerden ilgili bölümü açın: `Hazırlık`, `Dosyalar`, `İnceleme`, `Raporlar`.
+5. `Hazırlık` sekmesinde analiz modunu seçin:
+   - `Hibrit hızlı`: yerel sinyaller; AI çağrıları varsayılan olarak kapalıdır, istenirse açılır
    - `Tam AI`: çiftleri doğrudan LLM ile değerlendirme
    - `İkisini karşılaştır`: iki run üretip sonuç farklarını gösterme
-5. Analizi başlatın ve ilerlemeyi UI üzerinden takip edin.
-6. Şüpheli çiftleri açıp metinleri yan yana inceleyin.
-7. Pairleri `Flagli` veya `İncelendi` olarak işaretleyin.
-8. Rapor merkezinden HTML, CSV, tablo, SVG veya PNG çıktı alın.
+6. Analizi başlatın ve ilerlemeyi UI üzerinden takip edin.
+7. `İnceleme` sekmesinde şüpheli çiftleri açıp metinleri yan yana inceleyin.
+8. Pairleri `İşaretli` veya `İncelendi` olarak işaretleyin.
+9. `Raporlar` sekmesinden HTML, CSV, tablo, SVG veya PNG çıktı alın.
 
 ## Raporlar
 
@@ -79,10 +80,10 @@ Başlıca çıktılar:
 | Çıktı | İçerik |
 |---|---|
 | HTML rapor | Pair arama, risk/durum filtresi, artan-azalan sıralama ve sayfalama |
-| Pair scores CSV | Tüm çift skorları |
-| High-risk CSV | Sadece yüksek riskli çiftler |
+| Çift skorları CSV | Tüm çift skorları |
+| Yüksek risk CSV | Sadece yüksek riskli çiftler |
 | Belge özeti CSV | Konu, anahtar kelime ve en yakın komşular |
-| Görsel raporlar | Semantic heatmap, konu dağılımı, cluster plot, dendrogram |
+| Görsel raporlar | Semantik ısı haritası, konu dağılımı, küme grafiği, dendrogram |
 | Tablo görünümleri | Büyük veri setleri için SVG/PNG yerine sayfalı HTML tablo |
 
 Büyük veri setlerinde görseller otomatik olarak sınırlı sayıda belgeyle çizilir. Tam veri için HTML tablo ve CSV raporları kullanılmalıdır.

@@ -101,6 +101,7 @@ type LLMProviderPreset = {
 };
 type WorkflowStep = { label: string; hint: string; status: 'done' | 'active' | 'waiting' };
 type SettingsTab = 'llm' | 'model' | 'thresholds' | 'scoring' | 'local' | 'advanced';
+type AssignmentTab = 'prepare' | 'files' | 'review' | 'reports';
 
 const LLM_PROVIDER_PRESETS: LLMProviderPreset[] = [
   { id: 'openrouter', label: 'OpenRouter', apiBase: 'https://openrouter.ai/api/v1', protocol: 'OpenAI uyumlu', note: 'Tek anahtarla çoklu model kataloğu' },
@@ -118,6 +119,13 @@ const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'scoring', label: 'Skor' },
   { id: 'local', label: 'Yerel' },
   { id: 'advanced', label: 'Gelişmiş' },
+];
+
+const ASSIGNMENT_TABS: { id: AssignmentTab; label: string }[] = [
+  { id: 'prepare', label: 'Hazırlık' },
+  { id: 'files', label: 'Dosyalar' },
+  { id: 'review', label: 'İnceleme' },
+  { id: 'reports', label: 'Raporlar' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -139,7 +147,8 @@ export default function Home() {
   const [runComparison, setRunComparison]   = useState<RunComparison | null>(null);
   const [pairFilter, setPairFilter]         = useState<PairFilter>('all');
   const [analysisMode, setAnalysisMode]     = useState<AnalysisMode>('hybrid');
-  const [hybridSkipLLM, setHybridSkipLLM]  = useState(false);
+  const [hybridSkipLLM, setHybridSkipLLM]  = useState(true);
+  const [assignmentTab, setAssignmentTab] = useState<AssignmentTab>('prepare');
   const [selectedPair, setSelectedPair]      = useState<PairDetail | null>(null);
   const [expandComparison, setExpandComparison] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -186,6 +195,7 @@ export default function Home() {
     setSelectedSubmissionIds(new Set());
     setSubmissionBulkMode(false);
     setSubmissionsPopupOpen(false);
+    setAssignmentTab('prepare');
     void refreshAssignment(selectedAssignmentId);
     void refreshRuns(selectedAssignmentId);
     setPairFilter('all');
@@ -770,9 +780,18 @@ export default function Home() {
         <section className="min-w-0 p-4 lg:p-6">
           <div className="space-y-5">
             {showWorkflowRail && <WorkflowRail steps={workflowSteps} />}
+            {assignment && (
+              <AssignmentWorkspaceTabs
+                active={assignmentTab}
+                onChange={setAssignmentTab}
+                fileCount={assignment.submission_count}
+                pairCount={pairs.length}
+                reportCount={runs.length}
+              />
+            )}
             <section className="space-y-5">
               {/* Upload & Analyze */}
-              <Panel title={assignment ? 'Dosya yükle ve analiz et' : (selectedCourse ? selectedCourse.name : 'Hoş geldin')}>
+              {(!assignment || assignmentTab !== 'review') && <Panel title={assignment ? assignmentPanelTitle(assignmentTab) : (selectedCourse ? selectedCourse.name : 'Hoş geldin')}>
                 {!assignment ? (
                   selectedCourse ? (
                     <div className="space-y-4">
@@ -812,6 +831,7 @@ export default function Home() {
                   )
                 ) : (
                   <div className="space-y-4">
+                    {assignmentTab === 'prepare' && <>
                     <div className="grid gap-2 sm:grid-cols-4">
                       <Metric label="Durum" value={assignment.status} />
                       <Metric label="İlerleme" value={`${Math.round(assignment.progress * 100)}%`} />
@@ -861,7 +881,7 @@ export default function Home() {
                                 <span className={`h-3 w-3 shrink-0 rounded-full bg-white shadow transition-transform ${!hybridSkipLLM ? 'translate-x-3' : 'translate-x-0'}`} />
                               </button>
                               <span className="text-[11px] text-ink/70 dark:text-text-primary-dark/70">
-                                AI çağrıları
+                                {hybridSkipLLM ? 'AI çağrıları kapalı' : 'AI çağrıları açık'}
                               </span>
                             </label>
                           )}
@@ -906,14 +926,19 @@ export default function Home() {
                         </button>
                       )}
                     </div>
-                    {runs.length > 0 && (
+                    </>}
+                    {assignmentTab === 'reports' && (
+                      runs.length > 0 ? (
                       <ReportCenter
                         assignmentId={assignment.id}
                         runs={runs}
                         selectedRunId={selectedRunId}
                         onSelectRun={runId => void selectRun(runId)}
                       />
+                      ) : <EmptyState text="Raporlar analiz tamamlandıktan sonra hazır olur." />
                     )}
+                    {assignmentTab === 'files' && (
+                      (assignment.submissions ?? []).length > 0 ? (
                     <div className="rounded border border-ink/10 bg-parchment/25 dark:border-text-primary-dark/10 dark:bg-panel-dark/25">
                       {(assignment.submissions ?? []).length > 0 && (
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/10 px-2 py-2 dark:border-text-primary-dark/10">
@@ -1030,12 +1055,14 @@ export default function Home() {
                         </button>
                       )}
                     </div>
+                      ) : <EmptyState text="Bu ödeve henüz dosya yüklenmedi." />
+                    )}
                   </div>
                 )}
-              </Panel>
+              </Panel>}
 
               {/* Pairs — run accordion */}
-              <Panel title="Şüpheli çiftler">
+              {(!assignment || assignmentTab === 'review') && <Panel title="Şüpheli çiftler">
                 {!assignment && selectedCourse ? (
                   <CourseSuspicionOverview course={selectedCourse} onOpenAssignment={setSaId} />
                 ) : runs.length === 0 && pairs.length === 0 ? (
@@ -1074,7 +1101,7 @@ export default function Home() {
                     )}
                   </div>
                 )}
-              </Panel>
+              </Panel>}
             </section>
           </div>
         </section>
@@ -2104,10 +2131,11 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
           <button className="rounded p-1 text-ink/40 transition hover:text-ink dark:text-text-primary-dark/40 dark:hover:text-text-primary-dark" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
 
-        <div className="max-h-[calc(100vh-10rem)] space-y-6 overflow-y-auto px-4 py-4 sm:max-h-[60vh] sm:px-5">
-          {msg && <div className="rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>}
+        <div className="max-h-[calc(100vh-10rem)] overflow-y-auto px-4 py-4 sm:max-h-[60vh] sm:px-5">
+          {msg && <div className="mb-4 rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>}
 
-          <div className="flex gap-1.5 overflow-x-auto rounded border border-ink/10 bg-parchment/35 p-1 dark:border-text-primary-dark/10 dark:bg-panel-dark/35" role="tablist" aria-label="Ayar bölümleri">
+          <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-4 px-4 pb-2 pt-4 backdrop-blur sm:-mx-5 sm:-mt-4 sm:px-5">
+            <div className="flex gap-1.5 overflow-x-auto rounded border border-ink/10 bg-parchment/35 p-1 dark:border-text-primary-dark/10 dark:bg-panel-dark/35" role="tablist" aria-label="Ayar bölümleri">
             {SETTINGS_TABS.map(tab => {
               const active = activeSettingsTab === tab.id;
               return (
@@ -2118,6 +2146,9 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
             })}
           </div>
 
+          </div>
+
+          <div className="space-y-6">
           {activeSettingsTab === 'llm' && <fieldset>
             <legend className={sectionCls}>LLM Sağlayıcı</legend>
             <div className="mt-2 space-y-4">
@@ -2295,6 +2326,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
               </div>
             </div>
           </fieldset>}
+          </div>
         </div>
 
         <div className="flex gap-2 border-t border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
@@ -2336,6 +2368,47 @@ function WorkflowRail({ steps }: { steps: WorkflowStep[] }) {
         })}
       </div>
     </section>
+  );
+}
+
+function AssignmentWorkspaceTabs({
+  active,
+  onChange,
+  fileCount,
+  pairCount,
+  reportCount,
+}: {
+  active: AssignmentTab;
+  onChange: (tab: AssignmentTab) => void;
+  fileCount: number;
+  pairCount: number;
+  reportCount: number;
+}) {
+  const counts: Partial<Record<AssignmentTab, number>> = {
+    files: fileCount,
+    review: pairCount,
+    reports: reportCount,
+  };
+  return (
+    <nav className="flex gap-1.5 overflow-x-auto rounded-lg border border-ink/10 bg-parchment/35 p-1.5 dark:border-text-primary-dark/10 dark:bg-panel-dark/35" role="tablist" aria-label="Ödev bölümleri">
+      {ASSIGNMENT_TABS.map(tab => {
+        const activeTab = active === tab.id;
+        const count = counts[tab.id];
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab}
+            className={`min-h-10 shrink-0 rounded border px-3 py-2 text-xs font-bold transition ${activeTab ? 'border-ink bg-paper text-ink dark:border-text-primary-dark dark:bg-surface-dark dark:text-text-primary-dark' : 'border-transparent text-ink/55 hover:bg-paper/70 hover:text-ink dark:text-text-primary-dark/55 dark:hover:bg-surface-dark/70 dark:hover:text-text-primary-dark'}`}
+            onClick={() => onChange(tab.id)}
+          >
+            {tab.label}
+            {typeof count === 'number' && count > 0 && <span className="ml-1.5 rounded-full bg-ink/10 px-1.5 py-0.5 text-[10px] tabular-nums dark:bg-text-primary-dark/10">{count}</span>}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -2467,6 +2540,16 @@ function analysisButtonText(status: string, mode: AnalysisMode) {
   if (mode === 'full_ai') return 'Tam AI analizini başlat';
   if (mode === 'both') return 'İkisini çalıştır ve karşılaştır';
   return 'Analizi başlat';
+}
+
+function assignmentPanelTitle(tab: AssignmentTab) {
+  const labels: Record<AssignmentTab, string> = {
+    prepare: 'Dosya yükle ve analiz et',
+    files: 'Yüklenen dosyalar',
+    review: 'Şüpheli çiftler',
+    reports: 'Raporlar',
+  };
+  return labels[tab];
 }
 
 function analysisModeLabel(mode: string) {

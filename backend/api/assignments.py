@@ -269,7 +269,7 @@ async def analyze_assignment(
             raise HTTPException(
                 status_code=400,
                 detail={
-                    "error": "Tam AI analizi için OpenRouter API key gerekli.",
+                    "error": "Tam AI analizi için LLM API key gerekli.",
                     "code": "missing_llm_api_key",
                 },
             )

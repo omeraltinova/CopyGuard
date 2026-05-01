@@ -42,7 +42,8 @@ make dev
 
 | Değişken | Açıklama |
 |---|---|
-| `KOPYA_TESPIT_OPENROUTER_API_KEY` | Tam AI veya LLM yorumları için OpenRouter API anahtarı |
+| `KOPYA_TESPIT_LLM_API_KEY` | Tam AI veya LLM yorumları için sağlayıcı API anahtarı |
+| `KOPYA_TESPIT_OPENROUTER_API_KEY` | Eski OpenRouter değişkeni; yedek olarak desteklenir |
 | `KOPYA_TESPIT_LLM_MODEL` | Kullanılacak LLM modeli |
 | `KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL` | Yerel sentence-transformers modeli |
 | `KOPYA_TESPIT_DATA_DIR` | Veritabanı, upload ve model cache klasörü |
@@ -147,7 +148,7 @@ Bu projede `.venv` kullanılıyorsa komutları `.venv/bin/python -m ...` şeklin
 ## Sınırlar
 
 - Taranmış PDF/OCR kapsam dışıdır.
-- Tam AI ve LLM yorumu için geçerli OpenRouter API anahtarı gerekir.
+- Tam AI ve LLM yorumu için geçerli sağlayıcı API anahtarı gerekir.
 - Yerel embedding modeli ilk kullanımda indirilebilir ve model boyutuna göre zaman alabilir.
 - Çok büyük ödev setlerinde SVG/PNG görseller özetlenir; tam veri tablo ve CSV raporlarında tutulur.
 

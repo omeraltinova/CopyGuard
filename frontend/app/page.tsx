@@ -92,6 +92,22 @@ type AppSettings = {
 };
 type LLMModelOption = { id: string; name?: string | null; context_length?: number | null };
 type LLMModelsResponse = { ok: boolean; models_url?: string; models: LLMModelOption[] };
+type LLMProviderPreset = {
+  id: string;
+  label: string;
+  apiBase: string | null;
+  protocol: string;
+  note: string;
+};
+
+const LLM_PROVIDER_PRESETS: LLMProviderPreset[] = [
+  { id: 'openrouter', label: 'OpenRouter', apiBase: 'https://openrouter.ai/api/v1', protocol: 'OpenAI uyumlu', note: 'Tek anahtarla çoklu model kataloğu' },
+  { id: 'openai', label: 'OpenAI', apiBase: 'https://api.openai.com/v1', protocol: 'OpenAI', note: 'GPT modelleri ve /models listesi' },
+  { id: 'anthropic', label: 'Claude', apiBase: 'https://api.anthropic.com/v1', protocol: 'Anthropic', note: 'Claude Messages API' },
+  { id: 'gemini', label: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', protocol: 'OpenAI uyumlu', note: 'Google Gemini OpenAI uyumlu endpoint' },
+  { id: 'custom_openai', label: 'Custom OpenAI', apiBase: null, protocol: 'OpenAI uyumlu', note: 'Kendi /v1 veya /chat/completions URL adresiniz' },
+  { id: 'custom_anthropic', label: 'Custom Anthropic', apiBase: null, protocol: 'Anthropic', note: 'Kendi /v1 veya /messages URL adresiniz' },
+];
 
 /* ------------------------------------------------------------------ */
 /*  Home                                                               */
@@ -831,7 +847,7 @@ export default function Home() {
                         </div>
 
                         {([
-                          ['full_ai', 'Tam AI', 'Her dosya çiftini doğrudan OpenRouter modeline gönderir; daha yavaş ve maliyetlidir.'],
+                          ['full_ai', 'Tam AI', 'Her dosya çiftini doğrudan seçili LLM modeline gönderir; daha yavaş ve maliyetlidir.'],
                           ['both', 'İkisini karşılaştır', 'Hibrit ve Tam AI runlarını ayrı kaydeder; sonuç farklarını karşılaştır.'],
                         ] as [AnalysisMode, string, string][]).map(([mode, label, desc]) => (
                           <button key={mode} type="button"
@@ -1903,6 +1919,7 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const [busy, setBusy]         = useState(false);
   const [msg, setMsg]           = useState('');
   const [modelOptions, setModelOptions] = useState<LLMModelOption[]>([]);
+  const [modelSearch, setModelSearch] = useState('');
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsMsg, setModelsMsg] = useState('');
   const overlay = useRef<HTMLDivElement>(null);
@@ -1922,20 +1939,33 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
 
   useEffect(() => {
     setModelOptions([]);
+    setModelSearch('');
     setModelsMsg('');
-  }, [draft?.llm.api_base]);
+  }, [draft?.llm.api_base, draft?.llm.provider]);
 
   function update(section: string, key: string, value: unknown) {
     setDraft(prev => prev ? { ...prev, [section]: { ...(prev as Record<string, unknown>)[section] as Record<string, unknown>, [key]: value } } : prev);
+  }
+  function applyProviderPreset(preset: LLMProviderPreset) {
+    setDraft(prev => {
+      if (!prev) return prev;
+      const llm = { ...prev.llm, provider: preset.id };
+      if (preset.apiBase && prev.llm.api_base_source !== 'env') llm.api_base = preset.apiBase;
+      return { ...prev, llm };
+    });
   }
   async function loadModels() {
     if (!draft) return;
     setModelsBusy(true); setModelsMsg('');
     try {
+      const params = new URLSearchParams();
       const apiBase = draft.llm.api_base?.trim();
-      const query = apiBase ? `?api_base=${encodeURIComponent(apiBase)}` : '';
+      if (apiBase) params.set('api_base', apiBase);
+      if (draft.llm.provider) params.set('provider', draft.llm.provider);
+      const query = params.toString() ? `?${params.toString()}` : '';
       const data = await apiGet<LLMModelsResponse>(`/api/settings/models${query}`);
       setModelOptions(data.models);
+      setModelSearch('');
       setModelsMsg(data.models.length ? `${data.models.length} model alındı.` : 'Bu API model listesi döndürmedi.');
     } catch (e) { setModelsMsg(e instanceof Error ? e.message : 'Model listesi alınamadı.'); }
     finally { setModelsBusy(false); }
@@ -1954,13 +1984,23 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
   const labelCls = 'mb-1 block text-[10px] font-medium uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40';
   const sectionCls = 'text-[11px] font-bold uppercase tracking-[0.13em] text-moss dark:text-brass';
   const smallButtonCls = 'rounded border border-ink/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink/60 transition hover:border-moss/40 hover:text-moss disabled:cursor-not-allowed disabled:opacity-50 dark:border-text-primary-dark/15 dark:text-text-primary-dark/60 dark:hover:border-brass/40 dark:hover:text-brass';
-  const selectedKnownModel = modelOptions.some(model => model.id === draft?.llm.model) ? draft?.llm.model ?? '' : '';
+  const selectedProviderId = draft?.llm.provider ?? 'openrouter';
+  const selectedProviderPreset = LLM_PROVIDER_PRESETS.find(provider => provider.id === selectedProviderId);
+  const apiBaseLocked = draft?.llm.api_base_source === 'env';
+  const filteredModelOptions = useMemo(() => {
+    const query = modelSearch.trim().toLowerCase();
+    if (!query) return modelOptions;
+    return modelOptions.filter(model =>
+      model.id.toLowerCase().includes(query) || (model.name ?? '').toLowerCase().includes(query)
+    );
+  }, [modelOptions, modelSearch]);
+  const visibleModelOptions = filteredModelOptions.slice(0, 80);
 
   void dark;
 
   return (
     <div ref={overlay} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 pb-10 pt-[12vh] backdrop-blur-sm" onClick={e => { if (e.target === overlay.current) onClose(); }}>
-      <div className="w-full max-w-lg animate-scale-in rounded-lg border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark">
+      <div className="w-full max-w-2xl animate-scale-in rounded-lg border border-ink/15 bg-paper shadow-2xl dark:border-text-primary-dark/15 dark:bg-surface-dark">
         <div className="flex items-center justify-between border-b border-ink/10 px-5 py-3.5 dark:border-text-primary-dark/10">
           <h2 className="flex items-center gap-2.5 text-sm font-bold">
             <Settings className="h-4 w-4 text-moss dark:text-brass" /> Ayarlar
@@ -1972,8 +2012,51 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
           {msg && <div className="rounded border border-ink/10 bg-parchment/60 px-3 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-panel-dark/60">{msg}</div>}
 
           <fieldset>
-            <legend className={sectionCls}>LLM Sağlayıcı (OpenRouter)</legend>
-            <div className="mt-2 space-y-3">
+            <legend className={sectionCls}>LLM Sağlayıcı</legend>
+            <div className="mt-2 space-y-4">
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className={`${labelCls} mb-0`}>Select Provider</span>
+                  {selectedProviderPreset && <span className="rounded-full border border-ink/10 px-2 py-0.5 text-[10px] text-ink/45 dark:border-text-primary-dark/10 dark:text-text-primary-dark/45">{selectedProviderPreset.protocol}</span>}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {LLM_PROVIDER_PRESETS.slice(0, 4).map(provider => {
+                    const active = selectedProviderId === provider.id;
+                    return (
+                      <button key={provider.id} type="button" aria-pressed={active} onClick={() => applyProviderPreset(provider)} className={`rounded border px-3 py-2.5 text-left transition ${active ? 'border-moss/45 bg-moss/10 text-moss dark:border-brass/45 dark:bg-brass/10 dark:text-brass' : 'border-ink/10 bg-parchment/35 text-ink/70 hover:border-moss/30 hover:bg-moss/5 dark:border-text-primary-dark/10 dark:bg-panel-dark/35 dark:text-text-primary-dark/70 dark:hover:border-brass/30 dark:hover:bg-brass/5'}`}>
+                        <span className="flex items-center justify-between gap-2 text-xs font-bold">
+                          {provider.label}
+                          <span className="text-[10px] font-medium opacity-60">{provider.protocol}</span>
+                        </span>
+                        <span className="mt-1 block truncate text-[10px] opacity-70">{provider.apiBase}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 rounded border border-dashed border-ink/15 bg-paper/50 p-2 dark:border-text-primary-dark/15 dark:bg-surface-dark/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-ink/40 dark:text-text-primary-dark/40">Custom</span>
+                    <span className="text-[10px] text-ink/40 dark:text-text-primary-dark/40">URL&apos;yi aşağıda düzenleyin</span>
+                  </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {LLM_PROVIDER_PRESETS.slice(4).map(provider => {
+                      const active = selectedProviderId === provider.id;
+                      return (
+                        <button key={provider.id} type="button" aria-pressed={active} onClick={() => applyProviderPreset(provider)} className={`rounded border px-3 py-2 text-left transition ${active ? 'border-moss/45 bg-moss/10 text-moss dark:border-brass/45 dark:bg-brass/10 dark:text-brass' : 'border-ink/10 text-ink/65 hover:border-moss/30 hover:bg-moss/5 dark:border-text-primary-dark/10 dark:text-text-primary-dark/65 dark:hover:border-brass/30 dark:hover:bg-brass/5'}`}>
+                          <span className="block text-xs font-bold">{provider.label}</span>
+                          <span className="mt-0.5 block text-[10px] opacity-70">{provider.note}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {apiBaseLocked && <p className="mt-1 text-[10px] text-moss/90 dark:text-brass/80">API Base .env ile kilitli; sağlayıcı seçimi kayıtlı URL&apos;yi değiştirmez.</p>}
+              </div>
+              <label className="block">
+                <span className={labelCls}>API Base {draft?.llm.api_base_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
+                <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1 veya .../chat/completions" />
+                <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">OpenAI uyumlu sağlayıcılarda base URL&apos;ye <code>/chat/completions</code> eklenir; Anthropic için <code>/messages</code> kullanılır. Tam endpoint girilirse aynen kullanılır.</p>
+              </label>
               <div className="block">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className={`${labelCls} mb-0`}>Model {draft?.llm.model_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
@@ -1981,34 +2064,35 @@ function SettingsModal({ onClose, dark }: { onClose: () => void; dark: boolean }
                     {modelsBusy ? 'Alınıyor' : 'Modelleri Getir'}
                   </button>
                 </div>
-                <input className={inputCls} list={modelOptions.length ? 'llm-model-options' : undefined} readOnly={draft?.llm.model_source === 'env'} value={draft?.llm.model ?? ''} onChange={e => update('llm', 'model', e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
+                <input className={inputCls} readOnly={draft?.llm.model_source === 'env'} value={draft?.llm.model ?? ''} onChange={e => update('llm', 'model', e.target.value)} placeholder="anthropic/claude-3.5-haiku" />
                 {modelOptions.length > 0 && (
-                  <datalist id="llm-model-options">
-                    {modelOptions.map(model => <option key={model.id} value={model.id}>{model.name ?? model.id}</option>)}
-                  </datalist>
-                )}
-                {modelOptions.length > 0 && (
-                  <select className={`${inputCls} mt-2`} disabled={draft?.llm.model_source === 'env'} value={selectedKnownModel} onChange={e => { if (e.target.value) update('llm', 'model', e.target.value); }}>
-                    <option value="">Listeden model seç</option>
-                    {modelOptions.map(model => (
-                      <option key={model.id} value={model.id}>
-                        {model.name && model.name !== model.id ? `${model.name} (${model.id})` : model.id}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mt-2 rounded border border-ink/10 bg-parchment/35 p-2.5 dark:border-text-primary-dark/10 dark:bg-panel-dark/35">
+                    <label className="flex items-center gap-2 rounded border border-ink/10 bg-paper px-2.5 py-2 text-xs dark:border-text-primary-dark/10 dark:bg-surface-dark">
+                      <Search className="h-3.5 w-3.5 text-ink/35 dark:text-text-primary-dark/35" />
+                      <input className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink/35 dark:placeholder:text-text-primary-dark/35" aria-label="Model ara" value={modelSearch} onChange={e => setModelSearch(e.target.value)} placeholder="Model ara..." />
+                    </label>
+                    <div className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-1">
+                      {visibleModelOptions.length > 0 ? visibleModelOptions.map(model => {
+                        const selected = model.id === draft?.llm.model;
+                        return (
+                          <button key={model.id} type="button" disabled={draft?.llm.model_source === 'env'} onClick={() => update('llm', 'model', model.id)} className={`w-full rounded border px-3 py-2 text-left text-xs transition disabled:cursor-not-allowed disabled:opacity-60 ${selected ? 'border-moss/45 bg-moss/10 text-moss dark:border-brass/45 dark:bg-brass/10 dark:text-brass' : 'border-transparent text-ink/70 hover:border-ink/10 hover:bg-paper dark:text-text-primary-dark/70 dark:hover:border-text-primary-dark/10 dark:hover:bg-surface-dark'}`}>
+                            <span className="block truncate font-semibold">{model.name && model.name !== model.id ? model.name : model.id}</span>
+                            {model.name && model.name !== model.id && <span className="mt-0.5 block truncate text-[10px] opacity-70">{model.id}</span>}
+                            {model.context_length && <span className="mt-0.5 block text-[10px] opacity-60">Context: {model.context_length.toLocaleString('tr-TR')}</span>}
+                          </button>
+                        );
+                      }) : <p className="px-2 py-4 text-center text-[11px] text-ink/45 dark:text-text-primary-dark/45">Arama ile eşleşen model yok.</p>}
+                    </div>
+                    {filteredModelOptions.length > visibleModelOptions.length && <p className="mt-2 text-[10px] text-ink/45 dark:text-text-primary-dark/45">İlk {visibleModelOptions.length} sonuç gösteriliyor. Daha dar arama yapın.</p>}
+                  </div>
                 )}
                 {modelsMsg && <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">{modelsMsg}</p>}
                 {draft?.llm.model_source === 'env' && <p className="mt-0.5 text-[10px] text-moss/90 dark:text-brass/80">KOPYA_TESPIT_LLM_MODEL ile; arayüzden değişmez.</p>}
               </div>
               <label className="block">
-                <span className={labelCls}>API Base {draft?.llm.api_base_source === 'env' && <span className="normal-case text-ink/35">(.env)</span>}</span>
-                <input className={inputCls} readOnly={draft?.llm.api_base_source === 'env'} value={draft?.llm.api_base ?? ''} onChange={e => update('llm', 'api_base', e.target.value || null)} placeholder="https://openrouter.ai/api/v1 veya .../chat/completions" />
-                <p className="mt-1 text-[10px] text-ink/45 dark:text-text-primary-dark/45">Base URL girilirse <code>/chat/completions</code> eklenir; tam endpoint girilirse aynen kullanılır.</p>
-              </label>
-              <label className="block">
                 <span className={labelCls}>API Key</span>
                 <div className={`rounded border px-3 py-2 text-xs ${settings?.llm.api_key_source === 'env' ? 'border-moss/30 bg-moss/10 text-moss dark:bg-moss/15' : 'border-ember/30 bg-ember/10 text-ember dark:bg-ember/15'}`}>
-                  {settings?.llm.api_key_source === 'env' ? '.env / ortam değişkeninden okunuyor.' : 'Eksik: .env dosyasına KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
+                  {settings?.llm.api_key_source === 'env' ? '.env / ortam değişkeninden okunuyor.' : 'Eksik: .env dosyasına KOPYA_TESPIT_LLM_API_KEY veya KOPYA_TESPIT_OPENROUTER_API_KEY ekleyin.'}
                 </div>
               </label>
               <div className="flex gap-2">

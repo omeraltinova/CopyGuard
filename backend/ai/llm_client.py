@@ -19,6 +19,7 @@ OPENROUTER_X_TITLE = "CopyGuard"
 OPENROUTER_HTTP_REFERER = "https://github.com/omeraltinova/ai-homework-project"
 DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
 CHAT_COMPLETIONS_PATH = "/chat/completions"
+ANTHROPIC_MESSAGES_PATH = "/messages"
 MODELS_PATH = "/models"
 
 
@@ -26,6 +27,7 @@ MODELS_PATH = "/models"
 class LLMConfig:
     model: str
     api_key: str | None
+    provider: str = "openrouter"
     api_base: str = DEFAULT_API_BASE
     max_tokens: int = 1000
     temperature: float = 0.0
@@ -65,22 +67,16 @@ class OpenRouterClient:
 
     async def chat_json(self, messages: list[dict[str, str]]) -> str:
         if not self.config.api_key:
-            raise LLMConfigurationError("OpenRouter API key ayarlanmamış.")
+            raise LLMConfigurationError("LLM API key ayarlanmamış.")
 
-        url = chat_completions_url(self.config.api_base)
-        payload: dict[str, Any] = {
-            "model": self.config.model,
-            "messages": messages,
-            "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
-            "response_format": {"type": "json_object"},
-        }
-        headers = {
-            "Authorization": f"Bearer {self.config.api_key}",
-            "Content-Type": "application/json",
-            "X-Title": OPENROUTER_X_TITLE,
-            "HTTP-Referer": OPENROUTER_HTTP_REFERER,
-        }
+        use_anthropic = uses_anthropic_messages(self.config.provider, self.config.api_base)
+        url = messages_url(self.config.api_base) if use_anthropic else chat_completions_url(self.config.api_base)
+        payload = (
+            _anthropic_payload(self.config, messages)
+            if use_anthropic
+            else _chat_completions_payload(self.config, messages)
+        )
+        headers = _request_headers(self.config, use_anthropic=use_anthropic, json_body=True)
 
         last_error: Exception | None = None
         max_attempts = max(1, self.config.max_retries + 1)
@@ -92,13 +88,14 @@ class OpenRouterClient:
                     if response.status_code == 429:
                         retry_after = _retry_after_seconds(response.headers)
                         raise LLMRateLimitError(
-                            "OpenRouter rate limit aşımı (429 Too Many Requests).",
+                            "LLM API rate limit aşımı (429 Too Many Requests).",
                             retry_after_seconds=retry_after,
                         )
                     if 400 <= response.status_code < 500:
                         _log.error(
-                            "OpenRouter %d hatası | model=%s | key=%s... | body=%s",
+                            "LLM API %d hatası | provider=%s | model=%s | key=%s... | body=%s",
                             response.status_code,
+                            self.config.provider,
                             self.config.model,
                             (self.config.api_key or "")[:12],
                             response.text[:500],
@@ -111,7 +108,7 @@ class OpenRouterClient:
                     if response.status_code >= 500:
                         response.raise_for_status()
                     data = response.json()
-                    return str(data["choices"][0]["message"]["content"])
+                    return _chat_response_content(data, use_anthropic=use_anthropic)
                 except LLMRateLimitError as exc:
                     last_error = exc
                     retryable = True
@@ -131,7 +128,7 @@ class OpenRouterClient:
 
                 delay = _retry_delay_seconds(self.config, attempt, last_error)
                 _log.warning(
-                    "OpenRouter çağrısı geçici hata verdi (%s/%s); %.1f sn sonra tekrar denenecek: %s",
+                    "LLM API çağrısı geçici hata verdi (%s/%s); %.1f sn sonra tekrar denenecek: %s",
                     attempt + 1,
                     max_attempts,
                     delay,
@@ -141,21 +138,17 @@ class OpenRouterClient:
 
         if isinstance(last_error, LLMRateLimitError):
             raise LLMRateLimitError(
-                "OpenRouter rate limiti aşıldı; tekrar denemeler tükendi.",
+                "LLM API rate limiti aşıldı; tekrar denemeler tükendi.",
                 retry_after_seconds=last_error.retry_after_seconds,
             ) from last_error
         if isinstance(last_error, LLMProviderError):
             raise last_error
-        raise RuntimeError("OpenRouter çağrısı başarısız oldu.") from last_error
+        raise RuntimeError("LLM API çağrısı başarısız oldu.") from last_error
 
     async def list_models(self) -> list[dict[str, Any]]:
-        url = models_url(self.config.api_base)
-        headers = {
-            "X-Title": OPENROUTER_X_TITLE,
-            "HTTP-Referer": OPENROUTER_HTTP_REFERER,
-        }
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        use_anthropic = uses_anthropic_messages(self.config.provider, self.config.api_base)
+        url = models_url(self.config.api_base, self.config.provider)
+        headers = _request_headers(self.config, use_anthropic=use_anthropic, json_body=False)
 
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
             response = await client.get(url, headers=headers)
@@ -176,7 +169,8 @@ def llm_config_from_settings(stored: dict) -> LLMConfig:
     cfg = get_config()
     return LLMConfig(
         model=llm.get("model") or "anthropic/claude-3.5-haiku",
-        api_key=cfg.openrouter_api_key,
+        api_key=cfg.llm_api_key or cfg.openrouter_api_key,
+        provider=str(llm.get("provider") or "openrouter"),
         api_base=llm.get("api_base") or DEFAULT_API_BASE,
         max_tokens=int(llm.get("max_tokens") or 1000),
         temperature=float(llm.get("temperature") or 0.0),
@@ -227,15 +221,92 @@ def chat_completions_url(api_base: str | None) -> str:
     return _endpoint_url(api_base, CHAT_COMPLETIONS_PATH)
 
 
-def models_url(api_base: str | None) -> str:
+def messages_url(api_base: str | None) -> str:
+    return _endpoint_url(api_base, ANTHROPIC_MESSAGES_PATH)
+
+
+def models_url(api_base: str | None, provider: str | None = None) -> str:
+    _ = provider
     return _endpoint_url(api_base, MODELS_PATH)
+
+
+def uses_anthropic_messages(provider: str | None, api_base: str | None) -> bool:
+    provider_key = (provider or "").lower()
+    if "anthropic" in provider_key:
+        return True
+    host = urlsplit((api_base or "").strip()).netloc.lower()
+    return "anthropic.com" in host
+
+
+def _chat_completions_payload(config: LLMConfig, messages: list[dict[str, str]]) -> dict[str, Any]:
+    return {
+        "model": config.model,
+        "messages": messages,
+        "temperature": config.temperature,
+        "max_tokens": config.max_tokens,
+        "response_format": {"type": "json_object"},
+    }
+
+
+def _anthropic_payload(config: LLMConfig, messages: list[dict[str, str]]) -> dict[str, Any]:
+    system_parts: list[str] = []
+    anthropic_messages: list[dict[str, str]] = []
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content") or ""
+        if role == "system":
+            system_parts.append(content)
+        elif role in {"user", "assistant"}:
+            anthropic_messages.append({"role": role, "content": content})
+
+    payload: dict[str, Any] = {
+        "model": config.model,
+        "messages": anthropic_messages or [{"role": "user", "content": "{}"}],
+        "temperature": config.temperature,
+        "max_tokens": config.max_tokens,
+    }
+    if system_parts:
+        payload["system"] = "\n\n".join(system_parts)
+    return payload
+
+
+def _request_headers(
+    config: LLMConfig,
+    *,
+    use_anthropic: bool,
+    json_body: bool,
+) -> dict[str, str]:
+    headers = {
+        "X-Title": OPENROUTER_X_TITLE,
+        "HTTP-Referer": OPENROUTER_HTTP_REFERER,
+    }
+    if json_body:
+        headers["Content-Type"] = "application/json"
+    if use_anthropic:
+        headers["anthropic-version"] = "2023-06-01"
+        if config.api_key:
+            headers["x-api-key"] = config.api_key
+    elif config.api_key:
+        headers["Authorization"] = f"Bearer {config.api_key}"
+    return headers
+
+
+def _chat_response_content(data: Any, *, use_anthropic: bool) -> str:
+    if not use_anthropic:
+        return str(data["choices"][0]["message"]["content"])
+    content = data["content"]
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                return item["text"]
+    raise KeyError("content.text")
 
 
 def _endpoint_url(api_base: str | None, endpoint_path: str) -> str:
     url = (api_base or DEFAULT_API_BASE).strip() or DEFAULT_API_BASE
     parts = urlsplit(url)
     path = parts.path.rstrip("/")
-    for known_path in (CHAT_COMPLETIONS_PATH, MODELS_PATH):
+    for known_path in (CHAT_COMPLETIONS_PATH, ANTHROPIC_MESSAGES_PATH, MODELS_PATH):
         if path.endswith(known_path):
             base_path = path[: -len(known_path)]
             return urlunsplit(parts._replace(path=f"{base_path}{endpoint_path}"))
@@ -258,7 +329,7 @@ def _parse_models_response(data: Any) -> list[dict[str, Any]]:
             if not isinstance(model_id, str) or not model_id.strip():
                 continue
             model = {"id": model_id}
-            name = item.get("name")
+            name = item.get("name") or item.get("display_name")
             if isinstance(name, str) and name and name != model_id:
                 model["name"] = name
             context_length = _int_or_none(
@@ -308,14 +379,14 @@ def _retry_delay_seconds(config: LLMConfig, attempt: int, error: Exception | Non
 
 def _client_error_message(response: httpx.Response) -> str:
     if response.status_code == 401:
-        return "OpenRouter API key geçersiz veya yetkisiz (401)."
+        return "LLM API key geçersiz veya yetkisiz (401)."
     if response.status_code == 402:
-        return "OpenRouter ödeme/kredi hatası (402). Hesap bakiyesini veya model ücretini kontrol edin."
+        return "LLM API ödeme/kredi hatası (402). Hesap bakiyesini veya model ücretini kontrol edin."
     if response.status_code == 403:
-        return "OpenRouter erişim hatası (403). API key veya model erişimini kontrol edin."
+        return "LLM API erişim hatası (403). API key veya model erişimini kontrol edin."
     if response.status_code == 404:
-        return "OpenRouter modeli veya endpoint bulunamadı (404). Model adını kontrol edin."
-    return f"OpenRouter istemci hatası ({response.status_code})."
+        return "LLM API modeli veya endpoint bulunamadı (404). Model adını kontrol edin."
+    return f"LLM API istemci hatası ({response.status_code})."
 
 
 def _int_setting(value: Any, default: int) -> int:

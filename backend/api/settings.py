@@ -71,7 +71,7 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
     if not config.api_key:
         raise HTTPException(
             status_code=400,
-            detail={"error": "OpenRouter API key girilmemiş.", "code": "missing_llm_api_key"},
+            detail={"error": "LLM API key girilmemiş.", "code": "missing_llm_api_key"},
         )
     try:
         content = await OpenRouterClient(config).chat_json(
@@ -89,7 +89,7 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail={"error": "OpenRouter bağlantı testi başarısız.", "code": "llm_test_failed"},
+            detail={"error": "LLM bağlantı testi başarısız.", "code": "llm_test_failed"},
         ) from exc
     return {"ok": True, "message": "LLM bağlantısı çalışıyor.", "raw": content}
 
@@ -97,12 +97,17 @@ async def test_llm(session: AsyncSession = Depends(get_session)) -> dict:
 @router.get("/models")
 async def list_llm_models(
     api_base: str | None = Query(default=None),
+    provider: str | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     raw = serialize_settings((await session.scalars(select(Setting))).all()) or {}
-    if api_base:
+    if api_base or provider:
         raw = deepcopy(raw)
-        raw.setdefault("llm", {})["api_base"] = api_base
+        llm = raw.setdefault("llm", {})
+        if api_base:
+            llm["api_base"] = api_base
+        if provider:
+            llm["provider"] = provider
     config = llm_config_from_settings(raw)
     try:
         models = await OpenRouterClient(config, timeout=20.0).list_models()
@@ -111,7 +116,7 @@ async def list_llm_models(
             status_code=502,
             detail={"error": "Model listesi alınamadı.", "code": "llm_models_failed"},
         ) from exc
-    return {"ok": True, "models_url": models_url(config.api_base), "models": models}
+    return {"ok": True, "models_url": models_url(config.api_base, config.provider), "models": models}
 
 
 @router.post("/test-embedding")
@@ -141,7 +146,7 @@ def _with_secret_status(effective: dict) -> dict:
     masked.setdefault("llm", {})["api_key"] = None
     llm = masked.setdefault("llm", {})
     emb = masked.setdefault("embedding", {})
-    llm["api_key_source"] = "env" if cfg.openrouter_api_key else "missing"
+    llm["api_key_source"] = "env" if cfg.llm_api_key or cfg.openrouter_api_key else "missing"
     llm["model_source"] = "env" if cfg.llm_model is not None else "database"
     llm["api_base_source"] = "env" if cfg.llm_api_base is not None else "database"
     llm["max_tokens_source"] = "env" if cfg.llm_max_tokens is not None else "database"

@@ -230,11 +230,11 @@ async def run_analysis(
             can_llm = bool(llm_config.api_key) and not skip_llm
             if not can_llm:
                 _log.info(
-                    "LLM katmanı: API anahtarı yok (OpenRouter) — sadece MinHash + embedding."
+                    "LLM katmanı: API anahtarı yok — sadece MinHash + embedding."
                 )
             else:
                 _log.info(
-                    "LLM katmanı: tetik eşiğine göre OpenRouter çağrıları yapılabilir "
+                    "LLM katmanı: tetik eşiğine göre API çağrıları yapılabilir "
                     "(min %.1f sn aralık, en fazla %d retry).",
                     llm_config.request_delay_seconds,
                     llm_config.max_retries,
@@ -593,14 +593,14 @@ async def run_analysis(
                     except LLMRateLimitError:
                         llm_disabled_by_rate_limit = True
                         _log.warning(
-                            "OpenRouter rate limiti devam ediyor; bu analizde kalan LLM "
+                            "LLM API rate limiti devam ediyor; bu analizde kalan LLM "
                             "çağrıları atlanacak, çiftler MinHash/embedding ile kaydedilecek.",
                             exc_info=True,
                         )
                     except LLMProviderError:
                         llm_disabled_by_provider_error = True
                         _log.warning(
-                            "OpenRouter istemci/ödeme hatası verdi; bu hibrit analizde kalan LLM "
+                            "LLM API istemci/ödeme hatası verdi; bu hibrit analizde kalan LLM "
                             "çağrıları atlanacak, lokal skorlar kaydedilecek.",
                             exc_info=True,
                         )
@@ -733,7 +733,7 @@ async def _run_full_ai_analysis(
 ) -> bool:
     llm_config = llm_config_from_settings(settings)
     if not llm_config.api_key:
-        raise RuntimeError("Tam AI analizi için OpenRouter API key gerekli.")
+        raise RuntimeError("Tam AI analizi için LLM API key gerekli.")
 
     llm_cfg = effective.get("llm", {}) or {}
     max_chars = _positive_int(llm_cfg.get("full_ai_max_chars_per_submission"), default=12000)
@@ -1055,7 +1055,7 @@ def _friendly_error_message(exc: Exception) -> str:
         return str(exc)
     if isinstance(exc, LLMRateLimitError):
         return (
-            "OpenRouter rate limiti aşıldı; daha sonra tekrar deneyin veya çağrı aralığını artırın."
+            "LLM API rate limiti aşıldı; daha sonra tekrar deneyin veya çağrı aralığını artırın."
         )
     message = str(exc).strip()
     return message or "Analiz beklenmeyen bir hata nedeniyle tamamlanamadı."

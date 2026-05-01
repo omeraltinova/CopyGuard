@@ -130,7 +130,8 @@ def _normalize_setting_value(key: str, current: dict) -> dict:
         model = value.get("model")
         if isinstance(model, str) and model.startswith("openrouter/"):
             value["model"] = model.removeprefix("openrouter/")
-        value["provider"] = "openrouter"
+        provider = value.get("provider")
+        value["provider"] = provider if isinstance(provider, str) and provider else "openrouter"
         value["api_base"] = value.get("api_base") or DEFAULT_SETTINGS["llm"]["api_base"]
         value["api_key"] = None
 

@@ -52,6 +52,7 @@ class AppConfig(BaseSettings):
 
     app_dir: Path = Path.home() / ".kopya-tespit"
     openrouter_api_key: str | None = None
+    llm_api_key: str | None = None
     # İsteğe bağlı: .env üzerinden DB/UI ayarlarının üzerine yazılır (kilitlenir)
     llm_model: str | None = None
     llm_api_base: str | None = None

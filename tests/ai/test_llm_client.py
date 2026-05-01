@@ -101,6 +101,39 @@ async def test_list_models_uses_models_endpoint_from_full_chat_url() -> None:
     ]
 
 
+async def test_anthropic_provider_uses_messages_api_and_x_api_key() -> None:
+    requested: list[tuple[str, str | None, bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append((str(request.url), request.headers.get("x-api-key"), request.read()))
+        return httpx.Response(
+            200,
+            json={"content": [{"type": "text", "text": '{"ok":true}'}]},
+            request=request,
+        )
+
+    client = OpenRouterClient(
+        LLMConfig(
+            model="claude-test",
+            api_key="sk-ant-test",
+            provider="anthropic",
+            api_base="https://api.anthropic.com/v1",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+
+    content = await client.chat_json(
+        [
+            {"role": "system", "content": "JSON only"},
+            {"role": "user", "content": "Ping"},
+        ]
+    )
+
+    assert content == '{"ok":true}'
+    assert requested[0][0] == "https://api.anthropic.com/v1/messages"
+    assert requested[0][1] == "sk-ant-test"
+
+
 async def test_chat_json_raises_rate_limit_when_retries_exhausted() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, headers={"Retry-After": "0"}, request=request)

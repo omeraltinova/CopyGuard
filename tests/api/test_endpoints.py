@@ -115,6 +115,7 @@ async def _count_rows(session_factory, *models: type) -> dict[str, int]:
 async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatch) -> None:
     for key in (
         "KOPYA_TESPIT_OPENROUTER_API_KEY",
+        "KOPYA_TESPIT_LLM_API_KEY",
         "KOPYA_TESPIT_LLM_MODEL",
         "KOPYA_TESPIT_LLM_API_BASE",
         "KOPYA_TESPIT_LLM_MAX_TOKENS",
@@ -166,10 +167,12 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
     monkeypatch.setattr(llm_client_module, "get_config", lambda: config)
     monkeypatch.setattr(assignments_api, "run_analysis", fake_run_analysis)
     model_client_api_bases: list[str] = []
+    model_client_providers: list[str] = []
 
     class FakeOpenRouterClient:
         def __init__(self, llm_config, timeout: float = 45.0) -> None:
             model_client_api_bases.append(llm_config.api_base)
+            model_client_providers.append(llm_config.provider)
             self.timeout = timeout
 
         async def list_models(self) -> list[dict[str, str]]:
@@ -265,10 +268,14 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
 
             models_response = await client.get(
                 "/api/settings/models",
-                params={"api_base": "https://example.test/custom/v1/chat/completions"},
+                params={
+                    "api_base": "https://example.test/custom/v1/chat/completions",
+                    "provider": "custom_openai",
+                },
             )
             assert models_response.status_code == 200
             assert model_client_api_bases[-1] == "https://example.test/custom/v1/chat/completions"
+            assert model_client_providers[-1] == "custom_openai"
             assert models_response.json()["models_url"] == "https://example.test/custom/v1/models"
             assert models_response.json()["models"] == [
                 {"id": "provider/model-a", "name": "Model A"}
@@ -280,6 +287,7 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
 async def test_upload_only_skipped_files_returns_400(tmp_path: Path, monkeypatch) -> None:
     for key in (
         "KOPYA_TESPIT_OPENROUTER_API_KEY",
+        "KOPYA_TESPIT_LLM_API_KEY",
         "KOPYA_TESPIT_LLM_MODEL",
         "KOPYA_TESPIT_LLM_API_BASE",
         "KOPYA_TESPIT_LLM_MAX_TOKENS",
@@ -492,6 +500,7 @@ async def test_delete_submission_resets_assignment_analysis_rows(
 async def test_get_submission_detail_and_download(tmp_path: Path, monkeypatch) -> None:
     for key in (
         "KOPYA_TESPIT_OPENROUTER_API_KEY",
+        "KOPYA_TESPIT_LLM_API_KEY",
         "KOPYA_TESPIT_LLM_MODEL",
         "KOPYA_TESPIT_LLM_API_BASE",
         "KOPYA_TESPIT_LLM_MAX_TOKENS",

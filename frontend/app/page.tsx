@@ -318,6 +318,19 @@ export default function Home() {
     catch { setRunComparison(null); }
   }
 
+  async function handleGlobalRefresh() {
+    setBusy(true);
+    try {
+      await refreshCourses();
+      if (selectedAssignmentId) {
+        await refreshAssignment(selectedAssignmentId);
+        await refreshRuns(selectedAssignmentId);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runAction(fn: () => Promise<void>) {
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Beklenmeyen hata.'); }
@@ -589,7 +602,7 @@ export default function Home() {
             <IconBtn onClick={() => setSettingsShow(true)} title="Ayarlar">
               <Settings className="h-4 w-4" />
             </IconBtn>
-            <IconBtn onClick={() => void refreshCourses()} title="Yenile">
+            <IconBtn onClick={() => void handleGlobalRefresh()} title="Yenile">
               <RefreshCw className="h-4 w-4" />
             </IconBtn>
             <button
@@ -2509,15 +2522,15 @@ function buildWorkflowSteps(
   const enoughFiles = (assignment?.submission_count ?? 0) >= 2;
   const hasRun = runs.length > 0;
   const hasCompletedRun = runs.some(run => run.status === 'completed') || assignment?.status === 'completed';
-  const reviewComplete = !hasCompletedRun || pairs.length === 0 || pairs.every(pair => pair.reviewed || pair.flagged);
   const hasReviewAction = pairs.some(pair => pair.reviewed || pair.flagged);
+  const reviewComplete = hasCompletedRun && (pairs.length === 0 || hasReviewAction);
   const definitions = [
     { label: 'Ders seç', hint: course?.name ?? 'Sol menüden ders seçin', complete: Boolean(course) },
     { label: 'Ödev ekle', hint: assignment?.title ?? 'Bu ders için ilk ödevi oluşturun', complete: Boolean(assignment) },
     { label: 'Dosya yükle', hint: enoughFiles ? `${assignment?.submission_count ?? 0} dosya hazır` : 'En az 2 dosya gerekli', complete: enoughFiles },
-    { label: 'Analiz başlat', hint: hasCompletedRun ? `${runs.length} analiz oturumu` : 'Analiz bekleniyor', complete: hasRun },
+    { label: 'Analiz başlat', hint: hasCompletedRun ? `${runs.length} analiz oturumu` : (hasRun ? 'Analiz sürüyor' : 'Analiz bekleniyor'), complete: hasCompletedRun },
     { label: 'Çiftleri incele', hint: hasReviewAction ? 'İnceleme başladı' : pairs.length ? `${pairs.length} çift incelenmeyi bekliyor` : 'Analiz sonrası açılır', complete: reviewComplete },
-    { label: 'Rapor al', hint: hasCompletedRun ? 'Raporlar hazır' : 'Tamamlanan analiz gerekli', complete: hasCompletedRun },
+    { label: 'Rapor al', hint: hasCompletedRun ? 'Raporlar hazır' : 'Tamamlanan analiz gerekli', complete: reviewComplete },
   ];
   const firstIncomplete = definitions.findIndex(item => !item.complete);
   return definitions.map((item, index) => ({

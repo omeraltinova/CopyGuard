@@ -26,5 +26,10 @@
   },
   "overrides": {
     "postcss": "8.5.10"
+  },
+  "devDependencies": {
+    "pdf-lib": "^1.17.1",
+    "playwright": "^1.59.1",
+    "pngjs": "^7.0.0"
   }
 }

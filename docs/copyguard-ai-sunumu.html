@@ -621,6 +621,19 @@
         transition: width 260ms ease-out;
       }
 
+      body.export {
+        overflow: hidden;
+      }
+
+      body.export .nav,
+      body.export .progress {
+        display: none;
+      }
+
+      body.export .slide.active {
+        animation: none;
+      }
+
       @keyframes slide-in {
         from {
           opacity: 0;
@@ -889,9 +902,32 @@
         }
       }
 
+      @page {
+        size: 13.333in 7.5in;
+        margin: 0;
+      }
+
       @media print {
+        :root {
+          --slide-pad-block: 0.26in;
+          --slide-pad-inline: 0.34in;
+          --deck-gap: 0.15in;
+          --space-md: 0.08in;
+          --space-lg: 0.11in;
+          --space-xl: 0.14in;
+          --space-2xl: 0.18in;
+        }
+
+        html,
         body {
+          width: 13.333in;
+          background: var(--paper);
           overflow: visible;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+
+        body {
           background: var(--paper);
         }
 
@@ -903,15 +939,207 @@
 
         .slide,
         .slide.active {
-          display: grid;
-          min-height: 100vh;
+          display: flex;
+          width: 13.333in;
+          height: 7.5in;
+          min-height: 7.5in;
+          padding: var(--slide-pad-block) var(--slide-pad-inline);
+          overflow: hidden;
           break-after: page;
+          page-break-after: always;
           animation: none;
+          align-items: stretch;
+          justify-content: stretch;
+        }
+
+        .deck {
+          min-height: auto;
+        }
+
+        .canvas {
+          width: 100%;
+          height: 100%;
+          min-height: 0;
+          margin: 0;
+          gap: var(--deck-gap);
+        }
+
+        .canvas.spacious {
+          align-content: stretch;
+        }
+
+        .stack {
+          gap: 0.12in;
+        }
+
+        h1 {
+          max-width: 9ch;
+          font-size: 4.2rem;
+        }
+
+        h2 {
+          max-width: 21ch;
+          font-size: 2.15rem;
+          line-height: 0.94;
+        }
+
+        h3 {
+          font-size: 1.02rem;
+        }
+
+        p,
+        .numbered li,
+        .plain-list li {
+          font-size: 0.82rem;
+          line-height: 1.28;
+        }
+
+        .lead {
+          font-size: 0.98rem;
+          line-height: 1.3;
+        }
+
+        .kicker {
+          font-size: 0.62rem;
+          gap: 0.08in;
+        }
+
+        .kicker .rule {
+          width: 1.8in;
+        }
+
+        .grid-2,
+        .grid-3,
+        .grid-auto,
+        .flow,
+        .roadmap,
+        .metric-row {
+          gap: 0.12in;
+        }
+
+        .hero-layout {
+          grid-template-columns: minmax(0, 1.12fr) minmax(2.9in, 0.88fr);
+        }
+
+        .hero-title {
+          font-size: 3.8rem;
+        }
+
+        .hero-layout .artifact {
+          width: 100%;
         }
 
         .panel,
         .artifact {
           box-shadow: none;
+        }
+
+        .panel {
+          padding: 0.14in;
+          border-radius: 0.18in;
+        }
+
+        .plain-list,
+        .numbered {
+          gap: 0.06in;
+        }
+
+        .plain-list li {
+          grid-template-columns: 0.16in minmax(0, 1fr);
+          gap: 0.06in;
+        }
+
+        .plain-list li::before {
+          width: 0.07in;
+          height: 0.07in;
+          margin-top: 0.12in;
+        }
+
+        .numbered b {
+          width: 0.28in;
+          height: 0.28in;
+          font-size: 0.75rem;
+        }
+
+        .tag {
+          padding: 0.05in 0.09in;
+          font-size: 0.66rem;
+        }
+
+        .artifact {
+          min-height: 3.05in;
+        }
+
+        .artifact-inner {
+          padding: 0.18in;
+        }
+
+        .caption-grid span {
+          padding: 0.08in;
+          font-size: 0.64rem;
+        }
+
+        .flow-step {
+          min-height: auto;
+          gap: 0.04in;
+          padding: 0.1in;
+          border-radius: 0.16in;
+        }
+
+        .flow-step .num {
+          font-size: 1.2rem;
+        }
+
+        .flow-step p {
+          font-size: 0.68rem;
+          line-height: 1.18;
+        }
+
+        .matrix {
+          font-size: 0.66rem;
+        }
+
+        .matrix th,
+        .matrix td {
+          padding: 0.06in 0.07in;
+        }
+
+        .metric {
+          padding: 0.1in;
+          border-radius: 0.16in;
+        }
+
+        .metric .value {
+          font-size: 1.6rem;
+        }
+
+        .metric span:last-child,
+        .small,
+        .footer-note {
+          font-size: 0.68rem;
+        }
+
+        .quote {
+          padding: 0.11in;
+          border-radius: 0.16in;
+        }
+
+        .quote p {
+          font-size: 1rem;
+          line-height: 1.02;
+        }
+
+        .arrow-card {
+          min-height: 1.35in;
+          border-radius: 0.22in;
+          font-size: 1.4rem;
+        }
+
+        .codebox {
+          max-height: none;
+          padding: 0.1in;
+          font-size: 0.64rem;
+          line-height: 1.18;
         }
       }
     </style>
@@ -1117,27 +1345,27 @@
               <tbody>
                 <tr>
                   <td>Semantic (Semantik)</td>
-                  <td>Embedding vektörleri üzerinden cosine benzerliği hesaplanır; kelimeler farklı olsa da anlam yakınsa yüksek skor üretebilir.</td>
+                <td>Embedding vektörleriyle cosine benzerliği hesaplanır; farkli kelimeler kullanilsa da anlam yakinligi bulunabilir.</td>
                 </tr>
                 <tr>
                   <td>TF-IDF</td>
-                  <td>1-2 gram terimlerin belge içi ağırlıklarını karşılaştırır; ortak kavram ve ifade dağılımını ölçer.</td>
+                <td>1-2 gram terimlerin belge ici agirliklarini karsilastirir; ortak kavram ve ifade dagilimini olcer.</td>
                 </tr>
                 <tr>
                   <td>Chunk (Blok)</td>
-                  <td>Eşleşen pasajların kapsama oranını ve örtüşmesini izler; benzerliğin metne ne kadar yayıldığını gösterir.</td>
+                <td>Eslesen pasajlarin kapsama oranini ve ortusmesini izler; benzerligin metne ne kadar yayildigini gosterir.</td>
                 </tr>
                 <tr>
                   <td>MinHash</td>
-                  <td>5 kelimelik shingle'lar üzerinden yaklaşık Jaccard benzerliği üretir; birebir kopyada hızlı ilk sinyal verir.</td>
+                <td>5 kelimelik shingle'lar uzerinden yaklasik Jaccard benzerligi uretir; birebir kopyada hizli ilk sinyal verir.</td>
                 </tr>
                 <tr>
                   <td>Section (Bölüm)</td>
-                  <td>Problem, literatür, sonuç gibi aynı bölüm içindeki benzerliği ayrı izler; bağlamsal eşleşmeyi güçlendirir.</td>
+                <td>Problem, literatur ve sonuc gibi ayni bolumlerdeki benzerligi ayri izler; baglamsal eslesmeyi guclendirir.</td>
                 </tr>
               </tbody>
             </table>
-            <p class="small">LLM hakem bu tabloda yok; çünkü hibrit skorun 5 ağırlıklı sinyali bunlar. LLM yalnızca seçili çiftlerde ek açıklama, kategori ve kısa gerekçe üretmek için devreye girer.</p>
+            <p class="small">LLM bu besli skorun parcasi degil; yalnizca secili ciftlerde ek aciklama ve kisa gerekce uretir.</p>
           </div>
         </div>
       </section>
@@ -1146,22 +1374,22 @@
         <div class="canvas spacious">
           <div class="stack">
             <div class="kicker"><span>7. Hibrit Benchmark</span><span class="rule"></span><span>LLM kapalı test</span></div>
-            <h2>5 dosyalık testte hibrit yapı şüpheli çiftleri kaçırmadı, ama temiz belgeleri ayırmakta zorlandı.</h2>
+            <h2>5 dosyalık testte hibrit yapı güçlü çiftleri yakaladı ve yanlış pozitif üretmedi.</h2>
           </div>
           <div class="grid-2">
             <div class="stack">
-              <p class="lead">Hazırladığımız benchmarka göre hibrit yapı, şüpheli çiftleri yakalamada güçlü sonuç verdi; ancak temiz belgeleri ayırma tarafında halen geliştirme ihtiyacı olduğunu gördük.</p>
+              <p class="lead">Hazırladığımız benchmarka göre sistem, doğrudan kopya, yakın kopya ve yeniden yazım ilişkilerini başarılı biçimde yakaladı. En önemli artı tarafı ise alakasız belge çiftlerinde hiç yanlış pozitif üretmemesi oldu.</p>
               <div class="metric-row">
-                <div class="metric"><span class="value">100%</span><span>Şüpheli çift recall</span></div>
-                <div class="metric"><span class="value">50%</span><span>Flagged precision</span></div>
-                <div class="metric"><span class="value">66.7%</span><span>Flagged F1</span></div>
+                <div class="metric"><span class="value">90%</span><span>Accuracy</span></div>
+                <div class="metric"><span class="value">100%</span><span>Precision</span></div>
+                <div class="metric"><span class="value">83.3%</span><span>Recall</span></div>
               </div>
               <div class="panel flat">
                 <h3>Kurulum özeti</h3>
                 <ul class="plain-list">
-                  <li>5 UTF-8 `.txt` dosya: original, kopya, yeniden yazım, kısmi kopya ve bağımsız kontrol</li>
-                  <li>Birincil değerlendirme 7 çift üzerinden yapıldı</li>
-                  <li>Negatif temiz oranı yalnızca %25 kaldı; yani 4 temiz çiftin sadece 1'i temiz kalabildi</li>
+                  <li>5 `.docx` dosya: özgün, yakın kopya, yeniden yazım, kısmi kopya ve bağımsız belge</li>
+                  <li>Toplam 10 olası çift değerlendirildi</li>
+                  <li>6 şüpheli çiftin 5'i doğru yakalandı, 4 temiz çiftin tamamı temiz kaldı</li>
                 </ul>
               </div>
             </div>
@@ -1178,24 +1406,24 @@
                   </thead>
                   <tbody>
                     <tr>
-                      <td>original / kopya</td>
+                      <td>01 / 02</td>
                       <td>Şüpheli</td>
-                      <td>`high`, `0.817`</td>
+                      <td>`high`, `0.952`</td>
                     </tr>
                     <tr>
-                      <td>original / yeniden yazım</td>
+                      <td>01 / 03</td>
                       <td>Şüpheli</td>
-                      <td>`high`, `0.662`</td>
+                      <td>`medium`, `0.432`</td>
                     </tr>
                     <tr>
-                      <td>original / kısmi</td>
+                      <td>01 / 04</td>
                       <td>Şüpheli</td>
-                      <td>`high`, `0.733`</td>
+                      <td>`low`, `0.330` ve flagged</td>
                     </tr>
                     <tr>
-                      <td>original / bağımsız</td>
+                      <td>03 / 04</td>
                       <td>Temiz</td>
-                      <td>`medium`, `0.550` yanlış pozitif</td>
+                      <td>Kaçan çift (FN)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1203,9 +1431,10 @@
               <div class="panel dark">
                 <h3>Ana bulgular</h3>
                 <ul class="plain-list">
-                  <li>Üç şüpheli çiftin tamamı bulundu ve işaretlendi.</li>
-                  <li>Yeniden yazım örneğinde MinHash sinyali yoktu; semantic, chunk ve section sinyalleri çifti geri kazandı.</li>
-                  <li>Yanlış pozitiflerin ana nedeni yapısal benzerlikti: tüm dosyalar aynı akademik rapor düzeninde yazıldığı için alakasız belgeler de benzer göründü.</li>
+                  <li>Yakin kopya cifti cok guclu sekilde yakalandi.</li>
+                  <li>Yeniden yazim ornegi, MinHash olmadan da semantic sinyallerle bulundu.</li>
+                  <li>Kismi kopya orneklerinde risk dusuk olsa bile flagged bilgisi ciftin supheli kalmasini sagladi.</li>
+                  <li>Yanlis pozitif cikmadi; tek eksik 03 / 04 ciftinin kacmasi oldu.</li>
                 </ul>
               </div>
             </div>
@@ -1217,7 +1446,7 @@
         <div class="canvas spacious">
           <div class="stack">
             <div class="kicker"><span>8. Kısa Değerlendirme</span><span class="rule"></span><span>Sonuç</span></div>
-            <h2>CopyGuard, şüpheli çiftleri bulmada güçlü; temiz belgeleri ayırmada ise daha fazla iyileştirmeye ihtiyaç duyuyor.</h2>
+            <h2>CopyGuard, güçlü benzerlikleri yakalamada başarılı; daha zayıf ve dolaylı ilişkilerde ise geliştirilmeye açık.</h2>
           </div>
           <div class="grid-3">
             <div class="panel">
@@ -1226,11 +1455,11 @@
             </div>
             <div class="panel dark">
               <h3>Zayıf yön</h3>
-              <p>Aynı akademik rapor yapısına sahip ama konu olarak alakasız belgelerde yanlış pozitif üretebildi.</p>
+              <p>En zayıf nokta, dolaylı ilişki taşıyan ve iki belge arasında ikinci seviyede kalan benzerlikleri bazen kaçırabilmesi.</p>
             </div>
             <div class="panel">
               <h3>Ana çıkarım</h3>
-              <p>Semantic ve bölüm sinyalleri yeniden yazımı yakalamada çok faydalı; ancak yapısal benzerlikleri daha iyi ayıracak ek kalibrasyon gerekiyor.</p>
+              <p>Semantic ve bölüm sinyalleri yeniden yazımı yakalamada çok faydalı; sonraki adım, daha zayıf aday çiftleri de sisteme dahil edecek kalibrasyonu güçlendirmek.</p>
             </div>
           </div>
           <div class="quote">
@@ -1284,6 +1513,11 @@
     <div class="progress" aria-hidden="true"><span id="progress"></span></div>
 
     <script>
+      const exportMode = new URLSearchParams(window.location.search).has("export");
+      if (exportMode) {
+        document.body.classList.add("export");
+      }
+
       const slides = Array.from(document.querySelectorAll(".slide"));
       const counter = document.querySelector("#counter");
       const progress = document.querySelector("#progress");

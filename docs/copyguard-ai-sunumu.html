@@ -924,15 +924,8 @@
             <div class="kicker"><span>Yapay Zeka Dersi</span><span class="rule"></span><span>Sunum Ödevi</span></div>
             <h1 class="hero-title">CopyGuard</h1>
             <p class="lead">
-              Türkçe öğrenci ödevlerinde <strong>hibrit yapay zeka</strong> ile kopya, paraphrase ve kısmi intihal tespiti.
+              Eğitimde AI ve NLP kesişiminde, Türkçe öğrenci ödevlerinde <strong>hibrit yapay zeka</strong> ile kopya, yeniden yazım ve kısmi intihal tespiti.
             </p>
-            <div class="tag-row">
-              <span class="tag">NLP</span>
-              <span class="tag">MinHash + TF-IDF</span>
-              <span class="tag">Embedding</span>
-              <span class="tag clay">LLM Hakem</span>
-            </div>
-            <p class="small">Süre hedefi: 10 dakika sunum + 2 dakika soru-cevap</p>
           </div>
           <div class="artifact" aria-label="CopyGuard görsel özeti">
             <div class="artifact-inner">
@@ -952,23 +945,23 @@
         <div class="canvas grid-2">
           <div class="stack">
             <div class="kicker"><span>1. Problem Tanımı</span><span class="rule"></span><span>Neden bu problem?</span></div>
-            <h2>Akademik dürüstlük ölçek problemi haline geldi.</h2>
+            <h2>Ödevleri tek tek karşılaştırmak artık zor.</h2>
             <p class="lead">
-              Öğretim elemanları çok sayıda ödevi manuel karşılaştırmak zorunda kalıyor. Üstelik intihal artık yalnızca birebir kopya değil; paraphrase, bölüm taşıma ve ortak kaynak kullanımı da karar sürecini zorlaştırıyor.
+              Bir derste onlarca ödev olduğunda hepsini manuel olarak karşılaştırmak ciddi zaman alıyor. Sorun sadece birebir kopya da değil; yeniden yazım, bölüm taşıma ve aynı kaynaktan yararlanma da benzerliği gizleyebiliyor.
             </p>
           </div>
           <div class="stack">
             <div class="panel flat">
               <h3>Problem nedir?</h3>
-              <p>Türkçe ödevler arasında benzer pasajları ve anlamca yakın yeniden yazımları tespit edip öğretmene incelenebilir kanıt sunmak.</p>
+              <p>Amaç, Türkçe ödevlerde benzer bölümleri ve yeniden yazılmış içerikleri bulup öğretim elemanına somut kanıt göstermek.</p>
             </div>
             <div class="panel flat">
               <h3>Neden önemli?</h3>
-              <p>Adil değerlendirme, öğrenci emeğinin korunması ve öğretmen iş yükünün azaltılması için hızlı ön eleme gerekir.</p>
+              <p>Çünkü hem dürüst çalışan öğrenciyi korumak hem de öğretim elemanının inceleme süresini kısaltmak gerekiyor.</p>
             </div>
             <div class="panel flat">
               <h3>Gerçek dünya etkisi</h3>
-              <p>Yanlış negatifler intihali kaçırır; yanlış pozitifler ise öğrenciyi haksız şüphe altında bırakır. Bu yüzden sistem karar verici değil, kanıt üreten yardımcı olmalıdır.</p>
+              <p>Benzerliği gözden kaçırmak da, masum bir öğrenciyi gereksiz şüphe altında bırakmak da sorun. Bu yüzden sistem son kararı vermemeli; sadece kanıt sunmalı.</p>
             </div>
           </div>
         </div>
@@ -977,38 +970,38 @@
       <section class="slide" data-title="Proje">
         <div class="canvas spacious">
           <div class="stack">
-            <div class="kicker"><span>Proje Özeti</span><span class="rule"></span><span>Eğitimde AI + NLP</span></div>
-            <h2>CopyGuard ne yapıyor?</h2>
+            <div class="kicker"><span>Sistem Özeti</span><span class="rule"></span><span>Bu projede ne yaptık?</span></div>
+            <h2>CopyGuard, öğretmene nasıl yardımcı oluyor?</h2>
           </div>
           <div class="grid-3">
             <div class="panel">
               <h3>Girdi</h3>
               <ul class="plain-list">
-                <li>.docx, .pdf, .pptx, .md ve .txt ödev dosyaları</li>
-                <li>Ders ve ödev bazlı toplu yükleme</li>
-                <li>Türkçe karakter ve bölüm başlığı duyarlı metin işleme</li>
+                <li>.docx, .pdf, .pptx, .md ve .txt dosyalarından metin çıkarma</li>
+                <li>Ders ve ödev bazında toplu yükleme</li>
+                <li>Türkçe normalizasyon ve bölüm tespiti</li>
               </ul>
             </div>
             <div class="panel dark">
               <h3>Analiz</h3>
               <ul class="plain-list">
-                <li>Hibrit hızlı mod: yerel sinyaller + opsiyonel LLM</li>
-                <li>Tam AI mod: çiftleri doğrudan LLM ile değerlendirme</li>
-                <li>Run geçmişi: analizler birbirinin üstüne yazılmaz</li>
+                <li>Hibrit mod: MinHash, TF-IDF, embedding, bölüm ve blok sinyallerini birleştirme</li>
+                <li>Opsiyonel LLM hakem ile kategori ve açıklama üretme</li>
+                <li>Run geçmişini ayrı saklama ve hibrit ile Tam AI sonuçlarını karşılaştırma</li>
               </ul>
             </div>
             <div class="panel">
               <h3>Çıktı</h3>
               <ul class="plain-list">
-                <li>Şüpheli öğrenci çiftleri ve risk seviyesi</li>
+                <li>Şüpheli çiftler için düşük, orta ve yüksek risk bandı</li>
                 <li>Yan yana pasaj inceleme ve kanıt vurgusu</li>
                 <li>HTML, CSV, SVG, PNG ve tablo raporları</li>
               </ul>
             </div>
           </div>
           <div class="footer-note">
-            <span>Kullanıcı profili: tek öğretim elemanı, tek makine, local-first kullanım.</span>
-            <span>Kapsam dışı: OCR, dil arası çeviri ve kod ödevleri.</span>
+            <span>Hedef kullanım: tek öğretim elemanı için yerel odaklı, tek makinede çalışan sistem.</span>
+            <span>Kapsam dışı: taranmış PDF/OCR, dil arası çeviri ve kod ödevleri.</span>
           </div>
         </div>
       </section>
@@ -1018,7 +1011,7 @@
           <div class="stack">
             <div class="kicker"><span>2. Literatürde Neler Yapılmış?</span><span class="rule"></span><span>Yöntem haritası</span></div>
             <h2>Kopya tespiti tek bir modelle çözülmüyor.</h2>
-            <p class="lead">Literatür, yüzeysel metin benzerliğinden semantik eşleştirmeye doğru ilerledi; güncel sistemler çoğunlukla hibrit sinyal kullanıyor.</p>
+            <p class="lead">Klasik yöntemler birebir kopyayı, yeni yöntemler ise anlam benzerliğini yakalıyor. Pratikte en güçlü yaklaşım, bu sinyalleri hibrit biçimde birleştirmek oluyor.</p>
           </div>
           <table class="matrix" aria-label="Literatür yöntemleri">
             <thead>
@@ -1033,13 +1026,13 @@
               <tr>
                 <td>Shingle, Jaccard, MinHash/LSH</td>
                 <td>Birebir veya çok yakın kelime dizileri</td>
-                <td>Paraphrase ve yoğun kelime değişimi</td>
+                <td>Yeniden yazım ve yoğun kelime değişimi</td>
                 <td>5 kelimelik shingle, 128 permütasyonlu MinHash</td>
               </tr>
               <tr>
                 <td>TF-IDF + cosine</td>
                 <td>Ortak terim ve ifade dağılımı</td>
-                <td>Aynı konuyu yazan bağımsız ödevlerde false positive</td>
+                <td>Aynı konuyu yazan bağımsız ödevlerde yanlış pozitif</td>
                 <td>1-2 gram TF-IDF, sparse cosine</td>
               </tr>
               <tr>
@@ -1056,7 +1049,7 @@
               </tr>
             </tbody>
           </table>
-          <p class="small">Örnek çizgi: Broder/MinHash, Schleimer/Winnowing, TF-IDF vektör uzayı, Sentence-BERT ve güncel LLM tabanlı değerlendirme çalışmaları.</p>
+          <p class="small">Klasik çizgi: Broder MinHash ve Schleimer Winnowing. Güncel çizgi: TF-IDF vektör uzayı, Sentence-BERT türevi embedding modelleri ve LLM-as-judge yaklaşımı.</p>
         </div>
       </section>
 
@@ -1064,7 +1057,7 @@
         <div class="canvas spacious">
           <div class="stack">
             <div class="kicker"><span>Önerilen Yöntem</span><span class="rule"></span><span>Hibrit pipeline</span></div>
-            <h2>Yüzeysel benzerlik ile anlamsal kanıt birlikte çalışıyor.</h2>
+            <h2>CopyGuard, hızlı aday bulma ile ayrıntılı semantik incelemeyi birleştiriyor.</h2>
           </div>
           <div class="flow" aria-label="Analiz akışı">
             <div class="flow-step">
@@ -1075,7 +1068,7 @@
             <div class="flow-step">
               <span class="num">02</span>
               <h3>Bölüm tespiti</h3>
-              <p>Problem, literatür, sonuç, eksiklik ve gelecek çalışma başlıkları TR/EN regex ile ayrılır.</p>
+              <p>Metin içinde problem, literatür, sonuç, eksiklik ve gelecek çalışma başlıkları TR/EN regex ile ayrılır.</p>
             </div>
             <div class="flow-step">
               <span class="num">03</span>
@@ -1090,7 +1083,7 @@
             <div class="flow-step">
               <span class="num">05</span>
               <h3>LLM hakem</h3>
-              <p>Gerekirse çift, kelime kopya, paraphrase, ortak kaynak veya rastlantı olarak sınıflanır.</p>
+              <p>LLM açıldığında ve eşik tetiklendiğinde çift, kopya, yeniden yazım, ortak kaynak veya rastlantı olarak sınıflanır.</p>
             </div>
           </div>
           <div class="quote">
@@ -1104,13 +1097,13 @@
           <div class="stack">
             <div class="kicker"><span>Model ve Özellikler</span><span class="rule"></span><span>AI katmanı</span></div>
             <h2>Beş sinyal tek skorda birleşiyor.</h2>
-            <p class="lead">Hibrit skor, sadece “metinler ne kadar aynı?” sorusunu değil, “hangi bölümde, hangi anlam düzeyinde, ne kadar yaygın?” sorusunu da hesaba katar.</p>
+            <p class="lead">Hibrit skor, tek bir benzerlik oranı yerine anlamsal yakınlık, terim dağılımı, blok örtüşme ve bölüm eşleşmesini birlikte değerlendirir. LLM ise bu beşli skora dahil değildir; gerektiğinde ek hakem katmanı olarak kullanılır.</p>
             <div class="tag-row">
-              <span class="tag">semantic 0.30</span>
+              <span class="tag">Semantic (Semantik) 0.30</span>
               <span class="tag">TF-IDF 0.25</span>
-              <span class="tag">chunk 0.25</span>
+              <span class="tag">Chunk (Blok) 0.25</span>
               <span class="tag clay">MinHash 0.10</span>
-              <span class="tag clay">section 0.10</span>
+              <span class="tag clay">Section (Bölüm) 0.10</span>
             </div>
           </div>
           <div class="panel">
@@ -1118,197 +1111,166 @@
               <thead>
                 <tr>
                   <th>Bileşen</th>
-                  <th>Karar katkısı</th>
+                  <th>Kısa teknik açıklama</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>MinHash</td>
-                  <td>Hızlı aday bulma, birebir kopya kanıtı</td>
+                  <td>Semantic (Semantik)</td>
+                  <td>Embedding vektörleri üzerinden cosine benzerliği hesaplanır; kelimeler farklı olsa da anlam yakınsa yüksek skor üretebilir.</td>
                 </tr>
                 <tr>
                   <td>TF-IDF</td>
-                  <td>Terim dağılımı ve ortak akademik ifade sinyali</td>
+                  <td>1-2 gram terimlerin belge içi ağırlıklarını karşılaştırır; ortak kavram ve ifade dağılımını ölçer.</td>
                 </tr>
                 <tr>
-                  <td>Embedding</td>
-                  <td>Cümle düzeyinde semantik eşleşme</td>
+                  <td>Chunk (Blok)</td>
+                  <td>Eşleşen pasajların kapsama oranını ve örtüşmesini izler; benzerliğin metne ne kadar yayıldığını gösterir.</td>
                 </tr>
                 <tr>
-                  <td>Bölüm skoru</td>
-                  <td>Aynı sunum başlığında benzerlik bulma</td>
+                  <td>MinHash</td>
+                  <td>5 kelimelik shingle'lar üzerinden yaklaşık Jaccard benzerliği üretir; birebir kopyada hızlı ilk sinyal verir.</td>
                 </tr>
                 <tr>
-                  <td>LLM</td>
-                  <td>Türkçe açıklama, kategori ve kanıt üretimi</td>
+                  <td>Section (Bölüm)</td>
+                  <td>Problem, literatür, sonuç gibi aynı bölüm içindeki benzerliği ayrı izler; bağlamsal eşleşmeyi güçlendirir.</td>
                 </tr>
               </tbody>
             </table>
+            <p class="small">LLM hakem bu tabloda yok; çünkü hibrit skorun 5 ağırlıklı sinyali bunlar. LLM yalnızca seçili çiftlerde ek açıklama, kategori ve kısa gerekçe üretmek için devreye girer.</p>
           </div>
         </div>
       </section>
 
-      <section class="slide" data-title="Sonuçlar">
+      <section class="slide" data-title="Benchmark">
         <div class="canvas spacious">
           <div class="stack">
-            <div class="kicker"><span>3. Elde Edilen Sonuçlar</span><span class="rule"></span><span>Uygulama + benchmark</span></div>
-            <h2>Baseline sonuç: klasik yüzeysel yöntem yüksek kesinlik, düşük kapsama gösteriyor.</h2>
+            <div class="kicker"><span>7. Hibrit Benchmark</span><span class="rule"></span><span>LLM kapalı test</span></div>
+            <h2>5 dosyalık testte hibrit yapı şüpheli çiftleri kaçırmadı, ama temiz belgeleri ayırmakta zorlandı.</h2>
           </div>
           <div class="grid-2">
             <div class="stack">
-              <p class="lead">Örnek veri setinde 9 ödev ve 4 bilinen benzer çift var. 5-gram Jaccard/MinHash benzeri taban çizgisi, doğrudan kopyada temiz sinyal üretirken paraphrase ve kısmi kopyayı kaçırabiliyor.</p>
+              <p class="lead">Hazırladığımız benchmarka göre hibrit yapı, şüpheli çiftleri yakalamada güçlü sonuç verdi; ancak temiz belgeleri ayırma tarafında halen geliştirme ihtiyacı olduğunu gördük.</p>
               <div class="metric-row">
-                <div class="metric"><span class="value">1.00</span><span>Precision</span></div>
-                <div class="metric"><span class="value">0.25</span><span>Recall</span></div>
-                <div class="metric"><span class="value">0.40</span><span>F1</span></div>
+                <div class="metric"><span class="value">100%</span><span>Şüpheli çift recall</span></div>
+                <div class="metric"><span class="value">50%</span><span>Flagged precision</span></div>
+                <div class="metric"><span class="value">66.7%</span><span>Flagged F1</span></div>
               </div>
-              <p class="small">Eşik: 0.15-0.20 aralığında 1 doğru pozitif, 0 yanlış pozitif, 3 kaçan çift. Yorum: klasik sinyal tek başına güvenli ama yetersiz; embedding ve LLM katmanı bu yüzden kritik.</p>
+              <div class="panel flat">
+                <h3>Kurulum özeti</h3>
+                <ul class="plain-list">
+                  <li>5 UTF-8 `.txt` dosya: original, kopya, yeniden yazım, kısmi kopya ve bağımsız kontrol</li>
+                  <li>Birincil değerlendirme 7 çift üzerinden yapıldı</li>
+                  <li>Negatif temiz oranı yalnızca %25 kaldı; yani 4 temiz çiftin sadece 1'i temiz kalabildi</li>
+                </ul>
+              </div>
             </div>
-            <div class="panel dark">
-              <h3>Uygulama düzeyinde tamamlanan çıktılar</h3>
-              <ul class="plain-list">
-                <li>FastAPI + Next.js tek port üretim çalışması</li>
-                <li>Canlı analiz ilerlemesi için SSE tabanlı UI</li>
-                <li>Hibrit ve Tam AI run karşılaştırması</li>
-                <li>Şüpheli çiftlerde yan yana pasaj inceleme</li>
-                <li>HTML/CSV/görsel rapor üretimi</li>
-              </ul>
+            <div class="stack">
+              <div class="panel">
+                <h3>Örnek çift sonuçları</h3>
+                <table class="matrix" aria-label="Benchmark çift sonuçları">
+                  <thead>
+                    <tr>
+                      <th>Çift</th>
+                      <th>Beklenti</th>
+                      <th>Sonuç</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>original / kopya</td>
+                      <td>Şüpheli</td>
+                      <td>`high`, `0.817`</td>
+                    </tr>
+                    <tr>
+                      <td>original / yeniden yazım</td>
+                      <td>Şüpheli</td>
+                      <td>`high`, `0.662`</td>
+                    </tr>
+                    <tr>
+                      <td>original / kısmi</td>
+                      <td>Şüpheli</td>
+                      <td>`high`, `0.733`</td>
+                    </tr>
+                    <tr>
+                      <td>original / bağımsız</td>
+                      <td>Temiz</td>
+                      <td>`medium`, `0.550` yanlış pozitif</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="panel dark">
+                <h3>Ana bulgular</h3>
+                <ul class="plain-list">
+                  <li>Üç şüpheli çiftin tamamı bulundu ve işaretlendi.</li>
+                  <li>Yeniden yazım örneğinde MinHash sinyali yoktu; semantic, chunk ve section sinyalleri çifti geri kazandı.</li>
+                  <li>Yanlış pozitiflerin ana nedeni yapısal benzerlikti: tüm dosyalar aynı akademik rapor düzeninde yazıldığı için alakasız belgeler de benzer göründü.</li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="slide" data-title="Eksiklikler">
+      <section class="slide" data-title="Sonuç">
         <div class="canvas spacious">
           <div class="stack">
-            <div class="kicker"><span>4. Eksiklikler / Problemler</span><span class="rule"></span><span>Eleştirel analiz</span></div>
-            <h2>En büyük risk teknik hata değil, hatanın yanlış yorumlanmasıdır.</h2>
-          </div>
-          <div class="grid-auto">
-            <div class="panel">
-              <span class="mini-title">Veri ve kapsam</span>
-              <h3>Sınırlı benchmark</h3>
-              <p>Mevcut örnek set küçük. Ablation tablosu ve farklı ders türlerinde ölçüm genişletilmeden başarı genellenemez.</p>
-            </div>
-            <div class="panel">
-              <span class="mini-title">Dil ve içerik</span>
-              <h3>Paraphrase zor</h3>
-              <p>Türkçe eklemeli yapı, eş anlamlı kullanım ve cümle yeniden kurma yüzeysel yöntemleri hızla zayıflatır.</p>
-            </div>
-            <div class="panel">
-              <span class="mini-title">Etik</span>
-              <h3>False positive maliyeti</h3>
-              <p>Ortak kaynak kullanan iki öğrenci yanlışlıkla intihal şüphesiyle işaretlenebilir; nihai karar insanda kalmalıdır.</p>
-            </div>
-            <div class="panel">
-              <span class="mini-title">Gizlilik</span>
-              <h3>LLM sağlayıcısı</h3>
-              <p>Local-first tasarım güçlüdür; ancak LLM çağrılarında metin parçası dış servise gidebilir. Anahtar, veri minimizasyonu ve anonimleştirme önemlidir.</p>
-            </div>
-            <div class="panel">
-              <span class="mini-title">Operasyon</span>
-              <h3>Model maliyeti</h3>
-              <p>Yerel embedding modeli yaklaşık gigabayt ölçeğinde olabilir; ilk indirme ve CPU/GPU performansı kullanıcı deneyimini etkiler.</p>
-            </div>
-            <div class="panel">
-              <span class="mini-title">Dosya türleri</span>
-              <h3>OCR yok</h3>
-              <p>Taranmış PDF ve görsel tabanlı ödevler kapsam dışı. Bu durum gerçek sınıf kullanımında kaçan veri yaratabilir.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="slide" data-title="Gelecek">
-        <div class="canvas spacious">
-          <div class="stack">
-            <div class="kicker"><span>5. Gelecek Çalışmalar</span><span class="rule"></span><span>Yeni yöntem önerisi</span></div>
-            <h2>Bir sonraki adım: açıklanabilir, kalibre edilmiş ve öğretmenden öğrenen sistem.</h2>
-          </div>
-          <div class="roadmap">
-            <div class="panel">
-              <h3>Kısa vade</h3>
-              <ul class="plain-list">
-                <li>Full pipeline ablation: MinHash, TF-IDF, embedding, bölüm ve LLM katkısını ayrı ölçmek</li>
-                <li>OCR ve taranmış PDF desteği eklemek</li>
-                <li>Raporlarda güven aralığı ve eşik açıklaması göstermek</li>
-              </ul>
-            </div>
-            <div class="arrow-card">Human + AI</div>
-            <div class="panel">
-              <h3>Önerilen model</h3>
-              <ul class="plain-list">
-                <li>Öğretmenin “intihal / değil” geri bildiriminden eşik kalibrasyonu öğrenmek</li>
-                <li>RAG benzeri kanıt getirici ile LLM’e yalnızca en ilgili pasajları vermek</li>
-                <li>Yerel LLM seçeneğiyle gizlilik riskini azaltmak</li>
-              </ul>
-            </div>
-          </div>
-          <div class="quote">
-            <p>Future work hedefi: daha yüksek recall elde ederken öğretmenin karar güvenini düşürmemek.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="slide" data-title="Demo">
-        <div class="canvas grid-2">
-          <div class="stack">
-            <div class="kicker"><span>Bonus</span><span class="rule"></span><span>Küçük demo / kod gösterimi</span></div>
-            <h2>90 saniyelik canlı akış önerisi.</h2>
-            <ol class="numbered">
-              <li><b>1</b><span>Ders ve ödev oluştur; örnek dosyaları yükle.</span></li>
-              <li><b>2</b><span>Hibrit hızlı analizi başlat; SSE ilerleme çubuğunu göster.</span></li>
-              <li><b>3</b><span>Yüksek riskli çifti aç; eşleşen pasajları yan yana incele.</span></li>
-              <li><b>4</b><span>HTML veya CSV raporu indir; insan denetimli karar vurgusuyla bitir.</span></li>
-            </ol>
-          </div>
-          <div class="stack">
-            <div class="codebox" role="img" aria-label="Demo komutları">
-make install
-cp .env.example .env
-make start-all
-
-# Alternatif geliştirme modu
-make dev
-
-# Benchmark hedefi
-python -m backend.eval.benchmark --json
-            </div>
-            <p class="small">Sunum sırasında API anahtarı yoksa hibrit yerel sinyallerle demo yapılabilir; LLM açıklaması daha sonra ekran görüntüsüyle gösterilebilir.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="slide" data-title="Katkı">
-        <div class="canvas spacious">
-          <div class="stack">
-            <div class="kicker"><span>Grup Katkısı</span><span class="rule"></span><span>Son slayt</span></div>
-            <h2>Her öğrenci katkısı ayrı belirtilmeli.</h2>
-            <p class="lead">Aşağıdaki alanları sunumdan önce gerçek isimlerle güncelleyin.</p>
+            <div class="kicker"><span>8. Kısa Değerlendirme</span><span class="rule"></span><span>Sonuç</span></div>
+            <h2>CopyGuard, şüpheli çiftleri bulmada güçlü; temiz belgeleri ayırmada ise daha fazla iyileştirmeye ihtiyaç duyuyor.</h2>
           </div>
           <div class="grid-3">
             <div class="panel">
-              <h3>Öğrenci 1</h3>
-              <p><strong>Ad Soyad:</strong> ...</p>
-              <p>Problem tanımı, literatür taraması ve kaynakların özetlenmesi.</p>
+              <h3>Güçlü yön</h3>
+              <p>Hibrit yapı, özellikle yeniden yazım ve kısmi kopya gibi zor örneklerde klasik yöntemlerden daha dayanıklı sonuç verdi.</p>
             </div>
             <div class="panel dark">
-              <h3>Öğrenci 2</h3>
-              <p><strong>Ad Soyad:</strong> ...</p>
-              <p>Pipeline, model bileşenleri, benchmark ve sonuçların yorumlanması.</p>
+              <h3>Zayıf yön</h3>
+              <p>Aynı akademik rapor yapısına sahip ama konu olarak alakasız belgelerde yanlış pozitif üretebildi.</p>
             </div>
             <div class="panel">
-              <h3>Öğrenci 3</h3>
-              <p><strong>Ad Soyad:</strong> ...</p>
-              <p>Sunum tasarımı, demo akışı, eksiklikler ve gelecek çalışmalar.</p>
+              <h3>Ana çıkarım</h3>
+              <p>Semantic ve bölüm sinyalleri yeniden yazımı yakalamada çok faydalı; ancak yapısal benzerlikleri daha iyi ayıracak ek kalibrasyon gerekiyor.</p>
             </div>
           </div>
           <div class="quote">
-            <p>Soru: CopyGuard öğretmenin yerine karar vermeli mi, yoksa yalnızca kanıt mı üretmeli?</p>
+            <p>Kısa sonuç: sistem öğretmenin yerine karar vermiyor; öğretmene daha hızlı ve daha anlamlı inceleme zemini hazırlıyor.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Teşekkürler">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>9. Teşekkürler</span><span class="rule"></span><span>Katkı dağılımı</span></div>
+            <h2>Teşekkürler</h2>
+          </div>
+          <div class="grid-2">
+            <div class="panel">
+              <h3>Ömer Faruk Altınova</h3>
+              <p><strong>Numara:</strong> 23120205043</p>
+              <ul class="plain-list">
+                <li>MinHash + LSH tarafı</li>
+                <li>Word shingling ve exact span matching</li>
+                <li>Bu skorların uygulamaya bağlanması</li>
+                <li>LLM ile ek değerlendirme ve full AI karşılaştırması</li>
+                <li>Run bazlı hibrit ve tam AI karşılaştırma akışı</li>
+              </ul>
+            </div>
+            <div class="panel dark">
+              <h3>Semih Bekdaş</h3>
+              <p><strong>Numara:</strong> 23120205045</p>
+              <ul class="plain-list">
+                <li>Cosine similarity tabanlı benzerlik tarafı</li>
+                <li>Embedding semantic similarity</li>
+                <li>TF-IDF cosine ve chunk overlap</li>
+                <li>5-gram Jaccard ve section-based comparison</li>
+                <li>Bu sinyalleri birleştiren ilk hybrid score</li>
+              </ul>
+            </div>
           </div>
           <div class="footer-note">
-            <span>Teşekkürler.</span>
-            <span>Ok tuşları, Space veya butonlarla slayt değiştirebilirsiniz.</span>
+            <span>Dinlediğiniz için teşekkür ederiz.</span>
           </div>
         </div>
       </section>
@@ -1316,7 +1278,7 @@ python -m backend.eval.benchmark --json
 
     <nav class="nav" aria-label="Sunum gezinme">
       <button type="button" id="prev" aria-label="Önceki slayt">‹</button>
-      <span class="counter" id="counter">1 / 11</span>
+      <span class="counter" id="counter">1 / 9</span>
       <button type="button" id="next" aria-label="Sonraki slayt">›</button>
     </nav>
     <div class="progress" aria-hidden="true"><span id="progress"></span></div>

@@ -1,0 +1,1374 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CopyGuard | Yapay Zeka Dersi Sunumu</title>
+    <style>
+      @import url("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:wght@500;700;800&display=swap");
+
+      :root {
+        --paper: oklch(0.965 0.021 88);
+        --paper-2: oklch(0.93 0.026 82);
+        --ink: oklch(0.18 0.027 132);
+        --muted: oklch(0.43 0.033 132);
+        --line: oklch(0.78 0.035 92);
+        --forest: oklch(0.37 0.085 152);
+        --forest-2: oklch(0.27 0.055 155);
+        --clay: oklch(0.55 0.11 48);
+        --amber: oklch(0.76 0.126 78);
+        --sage: oklch(0.87 0.055 145);
+        --rose: oklch(0.73 0.105 31);
+        --shadow: 0 24px 80px color-mix(in oklch, var(--forest) 18%, transparent);
+        --radius-sm: 14px;
+        --radius-md: 24px;
+        --radius-lg: 38px;
+        --space-xs: 0.25rem;
+        --space-sm: 0.5rem;
+        --space-md: 0.75rem;
+        --space-lg: 1rem;
+        --space-xl: 1.5rem;
+        --space-2xl: 2rem;
+        --space-3xl: 3rem;
+        --space-4xl: 4rem;
+        --slide-pad-block: clamp(1rem, 3vh, 2.4rem);
+        --slide-pad-inline: clamp(1rem, 4vw, 4rem);
+        --deck-gap: clamp(0.9rem, 2.2vh, 1.8rem);
+        color-scheme: light;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        background:
+          radial-gradient(circle at 12% 18%, color-mix(in oklch, var(--amber) 28%, transparent), transparent 28vw),
+          radial-gradient(circle at 86% 72%, color-mix(in oklch, var(--sage) 55%, transparent), transparent 32vw),
+          linear-gradient(135deg, var(--paper), var(--paper-2));
+        color: var(--ink);
+        font-family: "Atkinson Hyperlegible", "Avenir Next", Verdana, sans-serif;
+        overflow: hidden;
+      }
+
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background-image:
+          linear-gradient(color-mix(in oklch, var(--forest) 7%, transparent) 1px, transparent 1px),
+          linear-gradient(90deg, color-mix(in oklch, var(--forest) 7%, transparent) 1px, transparent 1px);
+        background-size: 44px 44px;
+        mask-image: radial-gradient(circle at 50% 50%, black, transparent 76%);
+      }
+
+      .deck {
+        position: relative;
+        min-height: 100svh;
+      }
+
+      .slide {
+        display: none;
+        height: 100svh;
+        min-height: 100svh;
+        overflow-y: auto;
+        padding: var(--slide-pad-block) var(--slide-pad-inline);
+        scrollbar-gutter: stable both-edges;
+      }
+
+      .slide.active {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: slide-in 520ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .canvas {
+        width: min(1180px, 100%);
+        min-height: min(660px, calc(100svh - (var(--slide-pad-block) * 2)));
+        margin-block: auto;
+        display: grid;
+        gap: var(--deck-gap);
+        align-content: center;
+      }
+
+      .canvas.spacious {
+        align-content: space-between;
+      }
+
+      .kicker {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-md);
+        color: var(--forest-2);
+        font-size: clamp(0.72rem, 1.1vw, 0.9rem);
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .kicker .rule {
+        width: 7.5rem;
+        height: 1px;
+        background: var(--forest);
+      }
+
+      h1,
+      h2,
+      h3,
+      .display {
+        margin: 0;
+        font-family: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+        letter-spacing: -0.045em;
+      }
+
+      h1 {
+        max-width: 10ch;
+        color: var(--forest-2);
+        font-size: clamp(3.8rem, 9vw, 8.2rem);
+        line-height: 0.78;
+      }
+
+      h2 {
+        max-width: 22ch;
+        color: var(--ink);
+        font-size: clamp(2.25rem, 5vw, 4.8rem);
+        line-height: 0.9;
+      }
+
+      h3 {
+        color: var(--forest-2);
+        font-size: clamp(1.16rem, 1.75vw, 1.78rem);
+        line-height: 1;
+      }
+
+      p {
+        margin: 0;
+        max-width: 70ch;
+        color: var(--muted);
+        font-size: clamp(0.95rem, 1.22vw, 1.1rem);
+        line-height: 1.5;
+      }
+
+      strong {
+        color: var(--ink);
+      }
+
+      .lead {
+        max-width: 62ch;
+        font-size: clamp(1.1rem, 1.62vw, 1.42rem);
+        line-height: 1.4;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(280px, 0.95fr);
+        gap: clamp(1rem, 3vw, 3rem);
+        align-items: center;
+      }
+
+      .hero-layout {
+        grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+        gap: clamp(1rem, 2.4vw, 2.25rem);
+      }
+
+      .hero-copy {
+        max-width: min(46rem, 100%);
+      }
+
+      .hero-title {
+        font-size: clamp(3.4rem, 6.2vw, 6.4rem);
+      }
+
+      .hero-layout .artifact {
+        width: min(100%, 35rem);
+        justify-self: end;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--space-xl);
+      }
+
+      .grid-auto {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: var(--space-xl);
+      }
+
+      .stack {
+        display: grid;
+        gap: var(--space-xl);
+      }
+
+      .stack.tight {
+        gap: var(--space-md);
+      }
+
+      .panel {
+        border: 1px solid color-mix(in oklch, var(--line), var(--forest) 10%);
+        border-radius: var(--radius-md);
+        background: color-mix(in oklch, var(--paper) 82%, white 18%);
+        box-shadow: var(--shadow);
+        padding: clamp(0.95rem, 2vw, 1.55rem);
+      }
+
+      .panel.flat {
+        box-shadow: none;
+        background: color-mix(in oklch, var(--sage) 36%, var(--paper));
+      }
+
+      .panel.dark {
+        background: var(--forest-2);
+        color: var(--paper);
+        border-color: color-mix(in oklch, var(--forest-2), white 22%);
+      }
+
+      .panel.dark p,
+      .panel.dark li,
+      .panel.dark .small {
+        color: color-mix(in oklch, var(--paper), var(--sage) 15%);
+      }
+
+      .panel.dark h3,
+      .panel.dark strong {
+        color: var(--paper);
+      }
+
+      .tag-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-sm);
+        border: 1px solid color-mix(in oklch, var(--forest) 30%, transparent);
+        border-radius: 999px;
+        background: color-mix(in oklch, var(--sage) 58%, var(--paper));
+        color: var(--forest-2);
+        padding: 0.42rem 0.8rem;
+        font-size: 0.88rem;
+        font-weight: 700;
+      }
+
+      .tag.clay {
+        background: color-mix(in oklch, var(--clay) 15%, var(--paper));
+        border-color: color-mix(in oklch, var(--clay) 40%, transparent);
+        color: color-mix(in oklch, var(--clay), black 22%);
+      }
+
+      .numbered {
+        display: grid;
+        gap: var(--space-lg);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .numbered li,
+      .plain-list li {
+        color: var(--muted);
+        font-size: clamp(0.98rem, 1.35vw, 1.18rem);
+        line-height: 1.45;
+      }
+
+      .numbered li {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: var(--space-md);
+        align-items: start;
+      }
+
+      .numbered b {
+        display: grid;
+        width: 2.35rem;
+        height: 2.35rem;
+        place-items: center;
+        border-radius: 50%;
+        background: var(--ink);
+        color: var(--paper);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: 1.05rem;
+      }
+
+      .plain-list {
+        display: grid;
+        gap: var(--space-md);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .plain-list li {
+        display: grid;
+        grid-template-columns: 1.1rem minmax(0, 1fr);
+        gap: var(--space-md);
+      }
+
+      .plain-list li::before {
+        content: "";
+        width: 0.62rem;
+        height: 0.62rem;
+        margin-top: 0.48rem;
+        border-radius: 50%;
+        background: var(--clay);
+      }
+
+      .mini-title {
+        color: var(--forest-2);
+        font-size: 0.82rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+
+      .small {
+        color: var(--muted);
+        font-size: 0.92rem;
+        line-height: 1.5;
+      }
+
+      .artifact {
+        position: relative;
+        overflow: hidden;
+        min-height: min(390px, 54svh);
+        border: 1px solid color-mix(in oklch, var(--forest) 34%, transparent);
+        border-radius: var(--radius-lg);
+        background:
+          radial-gradient(circle at 26% 18%, color-mix(in oklch, var(--amber) 42%, transparent), transparent 30%),
+          radial-gradient(circle at 74% 68%, color-mix(in oklch, var(--sage) 72%, transparent), transparent 34%),
+          color-mix(in oklch, var(--paper) 72%, white 28%);
+        box-shadow: var(--shadow);
+      }
+
+      .artifact::before,
+      .artifact::after {
+        content: "";
+        position: absolute;
+        border: 1px solid color-mix(in oklch, var(--forest) 26%, transparent);
+        border-radius: 50%;
+      }
+
+      .artifact::before {
+        width: 16rem;
+        height: 16rem;
+        right: -3rem;
+        top: -2rem;
+      }
+
+      .artifact::after {
+        width: 11rem;
+        height: 11rem;
+        left: 7%;
+        bottom: 8%;
+      }
+
+      .artifact-inner {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        height: 100%;
+        min-height: inherit;
+        padding: clamp(1.3rem, 3vw, 2.6rem);
+        align-content: space-between;
+      }
+
+      .seal {
+        width: clamp(6.6rem, 10vw, 8.4rem);
+        height: clamp(6.6rem, 10vw, 8.4rem);
+        display: grid;
+        place-items: center;
+        border: 1px solid color-mix(in oklch, var(--forest) 38%, transparent);
+        border-radius: 50%;
+        background: color-mix(in oklch, var(--paper), white 42%);
+        color: var(--forest-2);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: clamp(2.2rem, 4vw, 2.8rem);
+        font-weight: 800;
+        letter-spacing: -0.08em;
+      }
+
+      .caption-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-md);
+      }
+
+      .caption-grid span {
+        border: 1px solid color-mix(in oklch, var(--forest) 24%, transparent);
+        border-radius: var(--radius-sm);
+        background: color-mix(in oklch, var(--paper), white 30%);
+        padding: var(--space-md);
+        color: var(--forest-2);
+        font-size: 0.86rem;
+        font-weight: 700;
+      }
+
+      .flow {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: var(--space-md);
+        align-items: stretch;
+      }
+
+      .flow-step {
+        position: relative;
+        display: grid;
+        gap: var(--space-md);
+        align-content: start;
+        min-height: 11.2rem;
+        border: 1px solid color-mix(in oklch, var(--forest) 30%, transparent);
+        border-radius: var(--radius-md);
+        background: color-mix(in oklch, var(--paper) 78%, white 22%);
+        padding: clamp(0.85rem, 1.6vw, 1.2rem);
+      }
+
+      .flow-step .num {
+        color: var(--clay);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: clamp(1.7rem, 2.7vw, 2.15rem);
+        font-weight: 800;
+        line-height: 0.8;
+      }
+
+      .flow-step p {
+        font-size: 0.86rem;
+        line-height: 1.35;
+      }
+
+      .matrix {
+        width: 100%;
+        border-collapse: collapse;
+        overflow: hidden;
+        border: 1px solid color-mix(in oklch, var(--forest) 26%, transparent);
+        border-radius: var(--radius-sm);
+        background: color-mix(in oklch, var(--paper), white 20%);
+        font-size: clamp(0.86rem, 1.15vw, 1rem);
+      }
+
+      .matrix th,
+      .matrix td {
+        padding: 0.62rem 0.72rem;
+        border-bottom: 1px solid color-mix(in oklch, var(--line), transparent 10%);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      .matrix tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .matrix th {
+        background: color-mix(in oklch, var(--sage) 62%, var(--paper));
+        color: var(--forest-2);
+        font-weight: 700;
+      }
+
+      .metric-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--space-md);
+      }
+
+      .metric {
+        border: 1px solid color-mix(in oklch, var(--forest) 24%, transparent);
+        border-radius: var(--radius-md);
+        background: color-mix(in oklch, var(--paper), white 24%);
+        padding: clamp(0.9rem, 1.7vw, 1.2rem);
+      }
+
+      .metric .value {
+        color: var(--forest-2);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: clamp(2.15rem, 4vw, 3.65rem);
+        font-weight: 800;
+        letter-spacing: -0.07em;
+        line-height: 0.86;
+      }
+
+      .metric span:last-child {
+        display: block;
+        margin-top: var(--space-sm);
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      .quote {
+        border: 1px solid color-mix(in oklch, var(--clay) 32%, transparent);
+        border-radius: var(--radius-md);
+        background: color-mix(in oklch, var(--amber) 24%, var(--paper));
+        padding: clamp(1rem, 2vw, 1.55rem);
+      }
+
+      .quote p {
+        color: color-mix(in oklch, var(--clay), black 28%);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: clamp(1.35rem, 2.35vw, 2.2rem);
+        font-weight: 700;
+        letter-spacing: -0.045em;
+        line-height: 1.02;
+      }
+
+      .roadmap {
+        display: grid;
+        grid-template-columns: 1fr 0.8fr 1fr;
+        gap: var(--space-xl);
+        align-items: center;
+      }
+
+      .arrow-card {
+        display: grid;
+        place-items: center;
+        min-height: 10rem;
+        border-radius: var(--radius-lg);
+        background: var(--forest-2);
+        color: var(--paper);
+        font-family: "Bricolage Grotesque", sans-serif;
+        font-size: clamp(1.8rem, 3.2vw, 3.2rem);
+        font-weight: 800;
+        letter-spacing: -0.06em;
+      }
+
+      .codebox {
+        overflow: auto;
+        border: 1px solid color-mix(in oklch, var(--forest) 28%, transparent);
+        border-radius: var(--radius-md);
+        background: oklch(0.22 0.028 145);
+        color: oklch(0.91 0.035 115);
+        padding: clamp(0.9rem, 1.7vw, 1.2rem);
+        font-family: "SFMono-Regular", Consolas, monospace;
+        font-size: clamp(0.78rem, 1vw, 0.92rem);
+        line-height: 1.45;
+      }
+
+      .footer-note {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: var(--space-lg);
+        color: var(--muted);
+        font-size: 0.86rem;
+      }
+
+      .nav {
+        position: fixed;
+        right: clamp(1rem, 3vw, 2rem);
+        bottom: clamp(1rem, 3vw, 2rem);
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        gap: var(--space-md);
+        border: 1px solid color-mix(in oklch, var(--forest) 26%, transparent);
+        border-radius: 999px;
+        background: color-mix(in oklch, var(--paper), white 34%);
+        box-shadow: 0 10px 30px color-mix(in oklch, var(--forest) 14%, transparent);
+        padding: 0.45rem;
+      }
+
+      .nav button {
+        display: grid;
+        width: 2.7rem;
+        height: 2.7rem;
+        place-items: center;
+        border: 0;
+        border-radius: 999px;
+        background: var(--forest-2);
+        color: var(--paper);
+        cursor: pointer;
+        font-size: 1.15rem;
+        font-weight: 700;
+      }
+
+      .nav button:hover,
+      .nav button:focus-visible {
+        background: var(--clay);
+        outline: 2px solid color-mix(in oklch, var(--clay), white 40%);
+        outline-offset: 2px;
+      }
+
+      .counter {
+        min-width: 5.1rem;
+        color: var(--forest-2);
+        font-weight: 700;
+        text-align: center;
+      }
+
+      .progress {
+        position: fixed;
+        inset: auto 0 0 0;
+        z-index: 9;
+        height: 0.34rem;
+        background: color-mix(in oklch, var(--forest) 12%, transparent);
+      }
+
+      .progress span {
+        display: block;
+        width: 0;
+        height: 100%;
+        background: var(--clay);
+        transition: width 260ms ease-out;
+      }
+
+      @keyframes slide-in {
+        from {
+          opacity: 0;
+          transform: translateY(18px) scale(0.985);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .slide.active {
+          animation: none;
+        }
+
+        .progress span {
+          transition: none;
+        }
+      }
+
+      @media (max-height: 760px) and (min-width: 881px) {
+        :root {
+          --slide-pad-block: clamp(0.65rem, 1.4vh, 1rem);
+          --slide-pad-inline: clamp(1rem, 2.4vw, 2.4rem);
+          --deck-gap: 0.72rem;
+          --space-md: 0.55rem;
+          --space-lg: 0.72rem;
+          --space-xl: 0.95rem;
+          --space-2xl: 1.15rem;
+        }
+
+        .canvas {
+          min-height: auto;
+        }
+
+        .canvas.spacious {
+          align-content: center;
+        }
+
+        .stack {
+          gap: 0.75rem;
+        }
+
+        h1 {
+          font-size: clamp(3.2rem, 7.3vw, 6.8rem);
+        }
+
+        h2 {
+          max-width: 20ch;
+          font-size: clamp(1.85rem, 4.1vw, 3.45rem);
+          line-height: 0.92;
+        }
+
+        h3 {
+          font-size: clamp(1rem, 1.35vw, 1.32rem);
+        }
+
+        p,
+        .numbered li,
+        .plain-list li {
+          font-size: clamp(0.78rem, 1vw, 0.9rem);
+          line-height: 1.34;
+        }
+
+        .lead {
+          font-size: clamp(0.96rem, 1.22vw, 1.1rem);
+          line-height: 1.32;
+        }
+
+        .kicker {
+          font-size: 0.68rem;
+          gap: 0.45rem;
+        }
+
+        .kicker .rule {
+          width: 4.8rem;
+        }
+
+        .grid-2,
+        .grid-3,
+        .grid-auto,
+        .flow,
+        .roadmap,
+        .metric-row {
+          gap: 0.72rem;
+        }
+
+        .hero-layout {
+          grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.88fr);
+        }
+
+        .hero-title {
+          font-size: clamp(3rem, 5vw, 5.2rem);
+        }
+
+        .hero-layout .artifact {
+          width: min(100%, 30rem);
+        }
+
+        .panel {
+          padding: 0.75rem;
+          border-radius: 18px;
+        }
+
+        .plain-list,
+        .numbered {
+          gap: 0.42rem;
+        }
+
+        .plain-list li {
+          grid-template-columns: 0.82rem minmax(0, 1fr);
+          gap: 0.42rem;
+        }
+
+        .plain-list li::before {
+          width: 0.42rem;
+          height: 0.42rem;
+          margin-top: 0.38rem;
+        }
+
+        .numbered b {
+          width: 1.9rem;
+          height: 1.9rem;
+          font-size: 0.88rem;
+        }
+
+        .tag {
+          padding: 0.28rem 0.55rem;
+          font-size: 0.72rem;
+        }
+
+        .artifact {
+          min-height: min(300px, 48svh);
+        }
+
+        .artifact-inner {
+          padding: 1rem;
+        }
+
+        .caption-grid span {
+          padding: 0.52rem;
+          font-size: 0.72rem;
+        }
+
+        .flow-step {
+          min-height: 8.6rem;
+          gap: 0.42rem;
+          padding: 0.62rem;
+          border-radius: 18px;
+        }
+
+        .flow-step .num {
+          font-size: 1.45rem;
+        }
+
+        .flow-step p {
+          font-size: 0.74rem;
+          line-height: 1.25;
+        }
+
+        .matrix {
+          font-size: 0.72rem;
+        }
+
+        .matrix th,
+        .matrix td {
+          padding: 0.36rem 0.42rem;
+        }
+
+        .metric {
+          padding: 0.7rem;
+          border-radius: 18px;
+        }
+
+        .metric .value {
+          font-size: clamp(1.7rem, 3vw, 2.45rem);
+        }
+
+        .metric span:last-child,
+        .small,
+        .footer-note {
+          font-size: 0.72rem;
+        }
+
+        .quote {
+          padding: 0.72rem;
+          border-radius: 18px;
+        }
+
+        .quote p {
+          font-size: clamp(1.05rem, 1.75vw, 1.45rem);
+          line-height: 1;
+        }
+
+        .arrow-card {
+          min-height: 6.8rem;
+          border-radius: 24px;
+        }
+
+        .codebox {
+          max-height: 45svh;
+          padding: 0.7rem;
+          font-size: 0.72rem;
+          line-height: 1.32;
+        }
+
+        .nav {
+          right: 0.75rem;
+          bottom: 0.55rem;
+          gap: 0.45rem;
+          padding: 0.32rem;
+        }
+
+        .nav button {
+          width: 2.15rem;
+          height: 2.15rem;
+        }
+
+        .counter {
+          min-width: 4.2rem;
+          font-size: 0.82rem;
+        }
+      }
+
+      @media (max-width: 880px) {
+        body {
+          overflow: auto;
+        }
+
+        .slide.active {
+          align-items: flex-start;
+        }
+
+        .slide {
+          height: auto;
+          min-height: auto;
+          padding: 4.25rem 1rem 6rem;
+          overflow-y: visible;
+        }
+
+        .canvas {
+          min-height: auto;
+          margin-block: 0;
+        }
+
+        .grid-2,
+        .grid-3,
+        .flow,
+        .roadmap,
+        .metric-row {
+          grid-template-columns: 1fr;
+        }
+
+        .hero-layout .artifact {
+          width: 100%;
+          justify-self: stretch;
+        }
+
+        .flow-step {
+          min-height: auto;
+        }
+
+        h1 {
+          font-size: clamp(4rem, 24vw, 6.4rem);
+        }
+      }
+
+      @media print {
+        body {
+          overflow: visible;
+          background: var(--paper);
+        }
+
+        body::before,
+        .nav,
+        .progress {
+          display: none;
+        }
+
+        .slide,
+        .slide.active {
+          display: grid;
+          min-height: 100vh;
+          break-after: page;
+          animation: none;
+        }
+
+        .panel,
+        .artifact {
+          box-shadow: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="deck" aria-live="polite">
+      <section class="slide active" data-title="Kapak">
+        <div class="canvas grid-2 hero-layout">
+          <div class="stack hero-copy">
+            <div class="kicker"><span>Yapay Zeka Dersi</span><span class="rule"></span><span>Sunum Ödevi</span></div>
+            <h1 class="hero-title">CopyGuard</h1>
+            <p class="lead">
+              Türkçe öğrenci ödevlerinde <strong>hibrit yapay zeka</strong> ile kopya, paraphrase ve kısmi intihal tespiti.
+            </p>
+            <div class="tag-row">
+              <span class="tag">NLP</span>
+              <span class="tag">MinHash + TF-IDF</span>
+              <span class="tag">Embedding</span>
+              <span class="tag clay">LLM Hakem</span>
+            </div>
+            <p class="small">Süre hedefi: 10 dakika sunum + 2 dakika soru-cevap</p>
+          </div>
+          <div class="artifact" aria-label="CopyGuard görsel özeti">
+            <div class="artifact-inner">
+              <div class="seal">CG</div>
+              <div class="caption-grid">
+                <span>Yerel çalışan analiz</span>
+                <span>Türkçe metin odağı</span>
+                <span>Şüpheli çift raporu</span>
+                <span>İnsan denetimli karar</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Problem">
+        <div class="canvas grid-2">
+          <div class="stack">
+            <div class="kicker"><span>1. Problem Tanımı</span><span class="rule"></span><span>Neden bu problem?</span></div>
+            <h2>Akademik dürüstlük ölçek problemi haline geldi.</h2>
+            <p class="lead">
+              Öğretim elemanları çok sayıda ödevi manuel karşılaştırmak zorunda kalıyor. Üstelik intihal artık yalnızca birebir kopya değil; paraphrase, bölüm taşıma ve ortak kaynak kullanımı da karar sürecini zorlaştırıyor.
+            </p>
+          </div>
+          <div class="stack">
+            <div class="panel flat">
+              <h3>Problem nedir?</h3>
+              <p>Türkçe ödevler arasında benzer pasajları ve anlamca yakın yeniden yazımları tespit edip öğretmene incelenebilir kanıt sunmak.</p>
+            </div>
+            <div class="panel flat">
+              <h3>Neden önemli?</h3>
+              <p>Adil değerlendirme, öğrenci emeğinin korunması ve öğretmen iş yükünün azaltılması için hızlı ön eleme gerekir.</p>
+            </div>
+            <div class="panel flat">
+              <h3>Gerçek dünya etkisi</h3>
+              <p>Yanlış negatifler intihali kaçırır; yanlış pozitifler ise öğrenciyi haksız şüphe altında bırakır. Bu yüzden sistem karar verici değil, kanıt üreten yardımcı olmalıdır.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Proje">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>Proje Özeti</span><span class="rule"></span><span>Eğitimde AI + NLP</span></div>
+            <h2>CopyGuard ne yapıyor?</h2>
+          </div>
+          <div class="grid-3">
+            <div class="panel">
+              <h3>Girdi</h3>
+              <ul class="plain-list">
+                <li>.docx, .pdf, .pptx, .md ve .txt ödev dosyaları</li>
+                <li>Ders ve ödev bazlı toplu yükleme</li>
+                <li>Türkçe karakter ve bölüm başlığı duyarlı metin işleme</li>
+              </ul>
+            </div>
+            <div class="panel dark">
+              <h3>Analiz</h3>
+              <ul class="plain-list">
+                <li>Hibrit hızlı mod: yerel sinyaller + opsiyonel LLM</li>
+                <li>Tam AI mod: çiftleri doğrudan LLM ile değerlendirme</li>
+                <li>Run geçmişi: analizler birbirinin üstüne yazılmaz</li>
+              </ul>
+            </div>
+            <div class="panel">
+              <h3>Çıktı</h3>
+              <ul class="plain-list">
+                <li>Şüpheli öğrenci çiftleri ve risk seviyesi</li>
+                <li>Yan yana pasaj inceleme ve kanıt vurgusu</li>
+                <li>HTML, CSV, SVG, PNG ve tablo raporları</li>
+              </ul>
+            </div>
+          </div>
+          <div class="footer-note">
+            <span>Kullanıcı profili: tek öğretim elemanı, tek makine, local-first kullanım.</span>
+            <span>Kapsam dışı: OCR, dil arası çeviri ve kod ödevleri.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Literatür">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>2. Literatürde Neler Yapılmış?</span><span class="rule"></span><span>Yöntem haritası</span></div>
+            <h2>Kopya tespiti tek bir modelle çözülmüyor.</h2>
+            <p class="lead">Literatür, yüzeysel metin benzerliğinden semantik eşleştirmeye doğru ilerledi; güncel sistemler çoğunlukla hibrit sinyal kullanıyor.</p>
+          </div>
+          <table class="matrix" aria-label="Literatür yöntemleri">
+            <thead>
+              <tr>
+                <th>Yaklaşım</th>
+                <th>Ne yakalar?</th>
+                <th>Tipik zayıflık</th>
+                <th>CopyGuard karşılığı</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Shingle, Jaccard, MinHash/LSH</td>
+                <td>Birebir veya çok yakın kelime dizileri</td>
+                <td>Paraphrase ve yoğun kelime değişimi</td>
+                <td>5 kelimelik shingle, 128 permütasyonlu MinHash</td>
+              </tr>
+              <tr>
+                <td>TF-IDF + cosine</td>
+                <td>Ortak terim ve ifade dağılımı</td>
+                <td>Aynı konuyu yazan bağımsız ödevlerde false positive</td>
+                <td>1-2 gram TF-IDF, sparse cosine</td>
+              </tr>
+              <tr>
+                <td>Transformer embedding</td>
+                <td>Anlamı benzer, kelimeleri farklı cümleler</td>
+                <td>Model boyutu, dil kalitesi ve eşik kalibrasyonu</td>
+                <td>Yerel multilingual-e5-large embedding</td>
+              </tr>
+              <tr>
+                <td>LLM-as-judge</td>
+                <td>Kanıtlı sınıflandırma ve doğal dil açıklama</td>
+                <td>Maliyet, gizlilik, halüsinasyon, tutarlılık</td>
+                <td>OpenRouter uyumlu LLM hakem; JSON kategori çıktısı</td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="small">Örnek çizgi: Broder/MinHash, Schleimer/Winnowing, TF-IDF vektör uzayı, Sentence-BERT ve güncel LLM tabanlı değerlendirme çalışmaları.</p>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Yöntem">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>Önerilen Yöntem</span><span class="rule"></span><span>Hibrit pipeline</span></div>
+            <h2>Yüzeysel benzerlik ile anlamsal kanıt birlikte çalışıyor.</h2>
+          </div>
+          <div class="flow" aria-label="Analiz akışı">
+            <div class="flow-step">
+              <span class="num">01</span>
+              <h3>Metin çıkarımı</h3>
+              <p>Dosyalardan metin alınır; Türkçe karakterler korunarak normalize edilir.</p>
+            </div>
+            <div class="flow-step">
+              <span class="num">02</span>
+              <h3>Bölüm tespiti</h3>
+              <p>Problem, literatür, sonuç, eksiklik ve gelecek çalışma başlıkları TR/EN regex ile ayrılır.</p>
+            </div>
+            <div class="flow-step">
+              <span class="num">03</span>
+              <h3>Aday üretimi</h3>
+              <p>MinHash, TF-IDF, embedding ve bölüm n-gram sinyalleri şüpheli çiftleri önerir.</p>
+            </div>
+            <div class="flow-step">
+              <span class="num">04</span>
+              <h3>Skorlama</h3>
+              <p>Sinyaller ağırlıklı hibrit skora çevrilir; düşük, orta ve yüksek risk bandı atanır.</p>
+            </div>
+            <div class="flow-step">
+              <span class="num">05</span>
+              <h3>LLM hakem</h3>
+              <p>Gerekirse çift, kelime kopya, paraphrase, ortak kaynak veya rastlantı olarak sınıflanır.</p>
+            </div>
+          </div>
+          <div class="quote">
+            <p>CopyGuard’ın tasarım ilkesi: “Makine karar vermesin; öğretmene hızlı, izlenebilir ve gerekçeli kanıt sunsun.”</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="AI Bileşenleri">
+        <div class="canvas grid-2">
+          <div class="stack">
+            <div class="kicker"><span>Model ve Özellikler</span><span class="rule"></span><span>AI katmanı</span></div>
+            <h2>Beş sinyal tek skorda birleşiyor.</h2>
+            <p class="lead">Hibrit skor, sadece “metinler ne kadar aynı?” sorusunu değil, “hangi bölümde, hangi anlam düzeyinde, ne kadar yaygın?” sorusunu da hesaba katar.</p>
+            <div class="tag-row">
+              <span class="tag">semantic 0.30</span>
+              <span class="tag">TF-IDF 0.25</span>
+              <span class="tag">chunk 0.25</span>
+              <span class="tag clay">MinHash 0.10</span>
+              <span class="tag clay">section 0.10</span>
+            </div>
+          </div>
+          <div class="panel">
+            <table class="matrix" aria-label="AI bileşenleri">
+              <thead>
+                <tr>
+                  <th>Bileşen</th>
+                  <th>Karar katkısı</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>MinHash</td>
+                  <td>Hızlı aday bulma, birebir kopya kanıtı</td>
+                </tr>
+                <tr>
+                  <td>TF-IDF</td>
+                  <td>Terim dağılımı ve ortak akademik ifade sinyali</td>
+                </tr>
+                <tr>
+                  <td>Embedding</td>
+                  <td>Cümle düzeyinde semantik eşleşme</td>
+                </tr>
+                <tr>
+                  <td>Bölüm skoru</td>
+                  <td>Aynı sunum başlığında benzerlik bulma</td>
+                </tr>
+                <tr>
+                  <td>LLM</td>
+                  <td>Türkçe açıklama, kategori ve kanıt üretimi</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Sonuçlar">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>3. Elde Edilen Sonuçlar</span><span class="rule"></span><span>Uygulama + benchmark</span></div>
+            <h2>Baseline sonuç: klasik yüzeysel yöntem yüksek kesinlik, düşük kapsama gösteriyor.</h2>
+          </div>
+          <div class="grid-2">
+            <div class="stack">
+              <p class="lead">Örnek veri setinde 9 ödev ve 4 bilinen benzer çift var. 5-gram Jaccard/MinHash benzeri taban çizgisi, doğrudan kopyada temiz sinyal üretirken paraphrase ve kısmi kopyayı kaçırabiliyor.</p>
+              <div class="metric-row">
+                <div class="metric"><span class="value">1.00</span><span>Precision</span></div>
+                <div class="metric"><span class="value">0.25</span><span>Recall</span></div>
+                <div class="metric"><span class="value">0.40</span><span>F1</span></div>
+              </div>
+              <p class="small">Eşik: 0.15-0.20 aralığında 1 doğru pozitif, 0 yanlış pozitif, 3 kaçan çift. Yorum: klasik sinyal tek başına güvenli ama yetersiz; embedding ve LLM katmanı bu yüzden kritik.</p>
+            </div>
+            <div class="panel dark">
+              <h3>Uygulama düzeyinde tamamlanan çıktılar</h3>
+              <ul class="plain-list">
+                <li>FastAPI + Next.js tek port üretim çalışması</li>
+                <li>Canlı analiz ilerlemesi için SSE tabanlı UI</li>
+                <li>Hibrit ve Tam AI run karşılaştırması</li>
+                <li>Şüpheli çiftlerde yan yana pasaj inceleme</li>
+                <li>HTML/CSV/görsel rapor üretimi</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Eksiklikler">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>4. Eksiklikler / Problemler</span><span class="rule"></span><span>Eleştirel analiz</span></div>
+            <h2>En büyük risk teknik hata değil, hatanın yanlış yorumlanmasıdır.</h2>
+          </div>
+          <div class="grid-auto">
+            <div class="panel">
+              <span class="mini-title">Veri ve kapsam</span>
+              <h3>Sınırlı benchmark</h3>
+              <p>Mevcut örnek set küçük. Ablation tablosu ve farklı ders türlerinde ölçüm genişletilmeden başarı genellenemez.</p>
+            </div>
+            <div class="panel">
+              <span class="mini-title">Dil ve içerik</span>
+              <h3>Paraphrase zor</h3>
+              <p>Türkçe eklemeli yapı, eş anlamlı kullanım ve cümle yeniden kurma yüzeysel yöntemleri hızla zayıflatır.</p>
+            </div>
+            <div class="panel">
+              <span class="mini-title">Etik</span>
+              <h3>False positive maliyeti</h3>
+              <p>Ortak kaynak kullanan iki öğrenci yanlışlıkla intihal şüphesiyle işaretlenebilir; nihai karar insanda kalmalıdır.</p>
+            </div>
+            <div class="panel">
+              <span class="mini-title">Gizlilik</span>
+              <h3>LLM sağlayıcısı</h3>
+              <p>Local-first tasarım güçlüdür; ancak LLM çağrılarında metin parçası dış servise gidebilir. Anahtar, veri minimizasyonu ve anonimleştirme önemlidir.</p>
+            </div>
+            <div class="panel">
+              <span class="mini-title">Operasyon</span>
+              <h3>Model maliyeti</h3>
+              <p>Yerel embedding modeli yaklaşık gigabayt ölçeğinde olabilir; ilk indirme ve CPU/GPU performansı kullanıcı deneyimini etkiler.</p>
+            </div>
+            <div class="panel">
+              <span class="mini-title">Dosya türleri</span>
+              <h3>OCR yok</h3>
+              <p>Taranmış PDF ve görsel tabanlı ödevler kapsam dışı. Bu durum gerçek sınıf kullanımında kaçan veri yaratabilir.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Gelecek">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>5. Gelecek Çalışmalar</span><span class="rule"></span><span>Yeni yöntem önerisi</span></div>
+            <h2>Bir sonraki adım: açıklanabilir, kalibre edilmiş ve öğretmenden öğrenen sistem.</h2>
+          </div>
+          <div class="roadmap">
+            <div class="panel">
+              <h3>Kısa vade</h3>
+              <ul class="plain-list">
+                <li>Full pipeline ablation: MinHash, TF-IDF, embedding, bölüm ve LLM katkısını ayrı ölçmek</li>
+                <li>OCR ve taranmış PDF desteği eklemek</li>
+                <li>Raporlarda güven aralığı ve eşik açıklaması göstermek</li>
+              </ul>
+            </div>
+            <div class="arrow-card">Human + AI</div>
+            <div class="panel">
+              <h3>Önerilen model</h3>
+              <ul class="plain-list">
+                <li>Öğretmenin “intihal / değil” geri bildiriminden eşik kalibrasyonu öğrenmek</li>
+                <li>RAG benzeri kanıt getirici ile LLM’e yalnızca en ilgili pasajları vermek</li>
+                <li>Yerel LLM seçeneğiyle gizlilik riskini azaltmak</li>
+              </ul>
+            </div>
+          </div>
+          <div class="quote">
+            <p>Future work hedefi: daha yüksek recall elde ederken öğretmenin karar güvenini düşürmemek.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Demo">
+        <div class="canvas grid-2">
+          <div class="stack">
+            <div class="kicker"><span>Bonus</span><span class="rule"></span><span>Küçük demo / kod gösterimi</span></div>
+            <h2>90 saniyelik canlı akış önerisi.</h2>
+            <ol class="numbered">
+              <li><b>1</b><span>Ders ve ödev oluştur; örnek dosyaları yükle.</span></li>
+              <li><b>2</b><span>Hibrit hızlı analizi başlat; SSE ilerleme çubuğunu göster.</span></li>
+              <li><b>3</b><span>Yüksek riskli çifti aç; eşleşen pasajları yan yana incele.</span></li>
+              <li><b>4</b><span>HTML veya CSV raporu indir; insan denetimli karar vurgusuyla bitir.</span></li>
+            </ol>
+          </div>
+          <div class="stack">
+            <div class="codebox" role="img" aria-label="Demo komutları">
+make install
+cp .env.example .env
+make start-all
+
+# Alternatif geliştirme modu
+make dev
+
+# Benchmark hedefi
+python -m backend.eval.benchmark --json
+            </div>
+            <p class="small">Sunum sırasında API anahtarı yoksa hibrit yerel sinyallerle demo yapılabilir; LLM açıklaması daha sonra ekran görüntüsüyle gösterilebilir.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" data-title="Katkı">
+        <div class="canvas spacious">
+          <div class="stack">
+            <div class="kicker"><span>Grup Katkısı</span><span class="rule"></span><span>Son slayt</span></div>
+            <h2>Her öğrenci katkısı ayrı belirtilmeli.</h2>
+            <p class="lead">Aşağıdaki alanları sunumdan önce gerçek isimlerle güncelleyin.</p>
+          </div>
+          <div class="grid-3">
+            <div class="panel">
+              <h3>Öğrenci 1</h3>
+              <p><strong>Ad Soyad:</strong> ...</p>
+              <p>Problem tanımı, literatür taraması ve kaynakların özetlenmesi.</p>
+            </div>
+            <div class="panel dark">
+              <h3>Öğrenci 2</h3>
+              <p><strong>Ad Soyad:</strong> ...</p>
+              <p>Pipeline, model bileşenleri, benchmark ve sonuçların yorumlanması.</p>
+            </div>
+            <div class="panel">
+              <h3>Öğrenci 3</h3>
+              <p><strong>Ad Soyad:</strong> ...</p>
+              <p>Sunum tasarımı, demo akışı, eksiklikler ve gelecek çalışmalar.</p>
+            </div>
+          </div>
+          <div class="quote">
+            <p>Soru: CopyGuard öğretmenin yerine karar vermeli mi, yoksa yalnızca kanıt mı üretmeli?</p>
+          </div>
+          <div class="footer-note">
+            <span>Teşekkürler.</span>
+            <span>Ok tuşları, Space veya butonlarla slayt değiştirebilirsiniz.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="nav" aria-label="Sunum gezinme">
+      <button type="button" id="prev" aria-label="Önceki slayt">‹</button>
+      <span class="counter" id="counter">1 / 11</span>
+      <button type="button" id="next" aria-label="Sonraki slayt">›</button>
+    </nav>
+    <div class="progress" aria-hidden="true"><span id="progress"></span></div>
+
+    <script>
+      const slides = Array.from(document.querySelectorAll(".slide"));
+      const counter = document.querySelector("#counter");
+      const progress = document.querySelector("#progress");
+      const prev = document.querySelector("#prev");
+      const next = document.querySelector("#next");
+
+      let current = 0;
+
+      function readHashIndex() {
+        const match = window.location.hash.match(/slide-(\d+)/);
+        if (!match) return 0;
+        return Math.min(slides.length - 1, Math.max(0, Number(match[1]) - 1));
+      }
+
+      function showSlide(index, updateHash = true) {
+        current = Math.min(slides.length - 1, Math.max(0, index));
+        slides.forEach((slide, slideIndex) => {
+          const active = slideIndex === current;
+          slide.classList.toggle("active", active);
+          slide.setAttribute("aria-hidden", active ? "false" : "true");
+        });
+        counter.textContent = `${current + 1} / ${slides.length}`;
+        progress.style.width = `${((current + 1) / slides.length) * 100}%`;
+        document.title = `${slides[current].dataset.title} | CopyGuard Sunumu`;
+        if (updateHash) {
+          history.replaceState(null, "", `#slide-${current + 1}`);
+        }
+      }
+
+      prev.addEventListener("click", () => showSlide(current - 1));
+      next.addEventListener("click", () => showSlide(current + 1));
+
+      window.addEventListener("keydown", (event) => {
+        if (["ArrowRight", "PageDown", " ", "Enter"].includes(event.key)) {
+          event.preventDefault();
+          showSlide(current + 1);
+        }
+        if (["ArrowLeft", "PageUp", "Backspace"].includes(event.key)) {
+          event.preventDefault();
+          showSlide(current - 1);
+        }
+        if (event.key === "Home") showSlide(0);
+        if (event.key === "End") showSlide(slides.length - 1);
+      });
+
+      window.addEventListener("hashchange", () => showSlide(readHashIndex(), false));
+      showSlide(readHashIndex(), false);
+    </script>
+  </body>
+</html>

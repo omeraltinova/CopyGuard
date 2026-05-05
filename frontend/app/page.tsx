@@ -273,6 +273,7 @@ export default function Home() {
   const selectedCourse = useMemo(() => courses.find(c => c.id === selectedCourseId), [courses, selectedCourseId]);
   const pairStats = getPairStats(pairs);
   const visiblePairs = pairs.filter(pair => filterPair(pair, pairFilter));
+  const completedRuns = runs.filter(run => run.status === 'completed');
   const workflowSteps = useMemo(
     () => buildWorkflowSteps(selectedCourse, assignment, runs, pairs),
     [assignment, pairs, runs, selectedCourse]
@@ -941,10 +942,10 @@ export default function Home() {
                     </div>
                     </>}
                     {assignmentTab === 'reports' && (
-                      runs.length > 0 ? (
+                      completedRuns.length > 0 ? (
                       <ReportCenter
                         assignmentId={assignment.id}
-                        runs={runs}
+                        runs={completedRuns}
                         selectedRunId={selectedRunId}
                         onSelectRun={runId => void selectRun(runId)}
                       />

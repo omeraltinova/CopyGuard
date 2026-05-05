@@ -1,0 +1,263 @@
+{
+  "run": {
+    "app_dir": "/private/tmp/copyguard-benchmark-1778004015",
+    "assignment_id": "f5d8126e-42b5-45d7-9f8f-cf780fb0be54",
+    "completed": true,
+    "assignment_status": "completed",
+    "elapsed_seconds": 94.378,
+    "mode": "hybrid",
+    "skip_llm": true,
+    "embedding_model_env": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  },
+  "metrics": {
+    "total_assertions": 10,
+    "true_positive": 5,
+    "true_negative": 4,
+    "false_positive": 0,
+    "false_negative": 1,
+    "accuracy_count": 9,
+    "accuracy_rate": 0.9,
+    "recall": 0.8333,
+    "precision": 1.0,
+    "negative_specificity": 1.0
+  },
+  "pairs_saved": [
+    {
+      "submission_a": "Benchmark Öğrenci 01",
+      "submission_b": "Benchmark Öğrenci 02",
+      "filename_a": "01_ozgun_intihal_tespit_raporu.docx",
+      "filename_b": "02_yakin_kopya_intihal_tespit_raporu.docx",
+      "minhash_score": 0.9375,
+      "document_semantic_score": 0.8657,
+      "embedding_score": 1.0,
+      "tfidf_score": 0.993550889672701,
+      "chunk_overlap_score": 1.0,
+      "max_section_ngram": 1.0,
+      "max_section_semantic": 1.0000001192092896,
+      "hybrid_score": 0.9518477343391043,
+      "risk_band": "high",
+      "flagged": true,
+      "llm_category": null
+    },
+    {
+      "submission_a": "Benchmark Öğrenci 01",
+      "submission_b": "Benchmark Öğrenci 03",
+      "filename_a": "01_ozgun_intihal_tespit_raporu.docx",
+      "filename_b": "03_paraphrase_intihal_tespit_raporu.docx",
+      "minhash_score": null,
+      "document_semantic_score": 0.8945,
+      "embedding_score": 0.3245,
+      "tfidf_score": 0.14914618431838306,
+      "chunk_overlap_score": 0.164,
+      "max_section_ngram": null,
+      "max_section_semantic": 0.8533656597137451,
+      "hybrid_score": 0.4319731120509702,
+      "risk_band": "medium",
+      "flagged": false,
+      "llm_category": null
+    },
+    {
+      "submission_a": "Benchmark Öğrenci 02",
+      "submission_b": "Benchmark Öğrenci 03",
+      "filename_a": "02_yakin_kopya_intihal_tespit_raporu.docx",
+      "filename_b": "03_paraphrase_intihal_tespit_raporu.docx",
+      "minhash_score": null,
+      "document_semantic_score": 0.8013,
+      "embedding_score": 0.3245,
+      "tfidf_score": 0.14914618431838306,
+      "chunk_overlap_score": 0.164,
+      "max_section_ngram": null,
+      "max_section_semantic": 0.8533656597137451,
+      "hybrid_score": 0.40401311205097024,
+      "risk_band": "medium",
+      "flagged": false,
+      "llm_category": null
+    },
+    {
+      "submission_a": "Benchmark Öğrenci 04",
+      "submission_b": "Benchmark Öğrenci 01",
+      "filename_a": "04_kismi_kopya_enerji_panosu.docx",
+      "filename_b": "01_ozgun_intihal_tespit_raporu.docx",
+      "minhash_score": 0.1953125,
+      "document_semantic_score": 0.1759,
+      "embedding_score": 0.5056,
+      "tfidf_score": 0.2908240539518361,
+      "chunk_overlap_score": 0.3408,
+      "max_section_ngram": 0.5688888888888889,
+      "max_section_semantic": 1.0000001192092896,
+      "hybrid_score": 0.33020727540888795,
+      "risk_band": "low",
+      "flagged": true,
+      "llm_category": null
+    },
+    {
+      "submission_a": "Benchmark Öğrenci 04",
+      "submission_b": "Benchmark Öğrenci 02",
+      "filename_a": "04_kismi_kopya_enerji_panosu.docx",
+      "filename_b": "02_yakin_kopya_intihal_tespit_raporu.docx",
+      "minhash_score": 0.203125,
+      "document_semantic_score": 0.2646,
+      "embedding_score": 0.5056,
+      "tfidf_score": 0.2908240539518361,
+      "chunk_overlap_score": 0.3408,
+      "max_section_ngram": 0.5688888888888889,
+      "max_section_semantic": 1.0000001192092896,
+      "hybrid_score": 0.357598525408888,
+      "risk_band": "low",
+      "flagged": true,
+      "llm_category": null
+    }
+  ],
+  "assertions": [
+    {
+      "pair": "Benchmark Öğrenci 01 vs Benchmark Öğrenci 02",
+      "expected_suspicious": true,
+      "predicted_suspicious": true,
+      "outcome": "TP",
+      "result": {
+        "submission_a": "Benchmark Öğrenci 01",
+        "submission_b": "Benchmark Öğrenci 02",
+        "filename_a": "01_ozgun_intihal_tespit_raporu.docx",
+        "filename_b": "02_yakin_kopya_intihal_tespit_raporu.docx",
+        "minhash_score": 0.9375,
+        "document_semantic_score": 0.8657,
+        "embedding_score": 1.0,
+        "tfidf_score": 0.993550889672701,
+        "chunk_overlap_score": 1.0,
+        "max_section_ngram": 1.0,
+        "max_section_semantic": 1.0000001192092896,
+        "hybrid_score": 0.9518477343391043,
+        "risk_band": "high",
+        "flagged": true,
+        "llm_category": null
+      }
+    },
+    {
+      "pair": "Benchmark Öğrenci 01 vs Benchmark Öğrenci 03",
+      "expected_suspicious": true,
+      "predicted_suspicious": true,
+      "outcome": "TP",
+      "result": {
+        "submission_a": "Benchmark Öğrenci 01",
+        "submission_b": "Benchmark Öğrenci 03",
+        "filename_a": "01_ozgun_intihal_tespit_raporu.docx",
+        "filename_b": "03_paraphrase_intihal_tespit_raporu.docx",
+        "minhash_score": null,
+        "document_semantic_score": 0.8945,
+        "embedding_score": 0.3245,
+        "tfidf_score": 0.14914618431838306,
+        "chunk_overlap_score": 0.164,
+        "max_section_ngram": null,
+        "max_section_semantic": 0.8533656597137451,
+        "hybrid_score": 0.4319731120509702,
+        "risk_band": "medium",
+        "flagged": false,
+        "llm_category": null
+      }
+    },
+    {
+      "pair": "Benchmark Öğrenci 01 vs Benchmark Öğrenci 04",
+      "expected_suspicious": true,
+      "predicted_suspicious": true,
+      "outcome": "TP",
+      "result": {
+        "submission_a": "Benchmark Öğrenci 04",
+        "submission_b": "Benchmark Öğrenci 01",
+        "filename_a": "04_kismi_kopya_enerji_panosu.docx",
+        "filename_b": "01_ozgun_intihal_tespit_raporu.docx",
+        "minhash_score": 0.1953125,
+        "document_semantic_score": 0.1759,
+        "embedding_score": 0.5056,
+        "tfidf_score": 0.2908240539518361,
+        "chunk_overlap_score": 0.3408,
+        "max_section_ngram": 0.5688888888888889,
+        "max_section_semantic": 1.0000001192092896,
+        "hybrid_score": 0.33020727540888795,
+        "risk_band": "low",
+        "flagged": true,
+        "llm_category": null
+      }
+    },
+    {
+      "pair": "Benchmark Öğrenci 01 vs Benchmark Öğrenci 05",
+      "expected_suspicious": false,
+      "predicted_suspicious": false,
+      "outcome": "TN",
+      "result": null
+    },
+    {
+      "pair": "Benchmark Öğrenci 02 vs Benchmark Öğrenci 03",
+      "expected_suspicious": true,
+      "predicted_suspicious": true,
+      "outcome": "TP",
+      "result": {
+        "submission_a": "Benchmark Öğrenci 02",
+        "submission_b": "Benchmark Öğrenci 03",
+        "filename_a": "02_yakin_kopya_intihal_tespit_raporu.docx",
+        "filename_b": "03_paraphrase_intihal_tespit_raporu.docx",
+        "minhash_score": null,
+        "document_semantic_score": 0.8013,
+        "embedding_score": 0.3245,
+        "tfidf_score": 0.14914618431838306,
+        "chunk_overlap_score": 0.164,
+        "max_section_ngram": null,
+        "max_section_semantic": 0.8533656597137451,
+        "hybrid_score": 0.40401311205097024,
+        "risk_band": "medium",
+        "flagged": false,
+        "llm_category": null
+      }
+    },
+    {
+      "pair": "Benchmark Öğrenci 02 vs Benchmark Öğrenci 04",
+      "expected_suspicious": true,
+      "predicted_suspicious": true,
+      "outcome": "TP",
+      "result": {
+        "submission_a": "Benchmark Öğrenci 04",
+        "submission_b": "Benchmark Öğrenci 02",
+        "filename_a": "04_kismi_kopya_enerji_panosu.docx",
+        "filename_b": "02_yakin_kopya_intihal_tespit_raporu.docx",
+        "minhash_score": 0.203125,
+        "document_semantic_score": 0.2646,
+        "embedding_score": 0.5056,
+        "tfidf_score": 0.2908240539518361,
+        "chunk_overlap_score": 0.3408,
+        "max_section_ngram": 0.5688888888888889,
+        "max_section_semantic": 1.0000001192092896,
+        "hybrid_score": 0.357598525408888,
+        "risk_band": "low",
+        "flagged": true,
+        "llm_category": null
+      }
+    },
+    {
+      "pair": "Benchmark Öğrenci 02 vs Benchmark Öğrenci 05",
+      "expected_suspicious": false,
+      "predicted_suspicious": false,
+      "outcome": "TN",
+      "result": null
+    },
+    {
+      "pair": "Benchmark Öğrenci 03 vs Benchmark Öğrenci 04",
+      "expected_suspicious": true,
+      "predicted_suspicious": false,
+      "outcome": "FN",
+      "result": null
+    },
+    {
+      "pair": "Benchmark Öğrenci 03 vs Benchmark Öğrenci 05",
+      "expected_suspicious": false,
+      "predicted_suspicious": false,
+      "outcome": "TN",
+      "result": null
+    },
+    {
+      "pair": "Benchmark Öğrenci 04 vs Benchmark Öğrenci 05",
+      "expected_suspicious": false,
+      "predicted_suspicious": false,
+      "outcome": "TN",
+      "result": null
+    }
+  ]
+}

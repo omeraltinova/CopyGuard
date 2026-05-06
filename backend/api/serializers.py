@@ -109,7 +109,7 @@ def serialize_pair(pair: SimilarityPair) -> dict[str, Any]:
     }
 
 
-def serialize_analysis_run(run: AnalysisRun) -> dict[str, Any]:
+def serialize_analysis_run(run: AnalysisRun, llm_pair_count: int | None = None) -> dict[str, Any]:
     return {
         "id": run.id,
         "assignment_id": run.assignment_id,
@@ -119,6 +119,8 @@ def serialize_analysis_run(run: AnalysisRun) -> dict[str, Any]:
         "model": run.model,
         "error_message": run.error_message,
         "pair_count": run.pair_count,
+        "skip_llm": run.skip_llm,
+        "llm_pair_count": llm_pair_count,
         "created_at": iso(run.created_at),
         "started_at": iso(run.started_at),
         "completed_at": iso(run.completed_at),

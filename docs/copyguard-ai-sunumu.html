@@ -621,6 +621,66 @@
         transition: width 260ms ease-out;
       }
 
+      @media screen {
+        :where(.benchmark-canvas).canvas {
+          gap: clamp(0.72rem, 1.6vh, 1.1rem);
+        }
+
+        :where(.benchmark-canvas).canvas.spacious {
+          align-content: center;
+        }
+
+        :where(.benchmark-canvas) .stack {
+          gap: clamp(0.65rem, 1.45vh, 1rem);
+        }
+
+        :where(.benchmark-canvas) h2 {
+          max-width: 31ch;
+          font-size: clamp(2.05rem, 4.2vw, 4.05rem);
+          line-height: 0.88;
+        }
+
+        :where(.benchmark-canvas) .grid-2 {
+          align-items: start;
+          gap: clamp(0.9rem, 2.1vw, 1.8rem);
+        }
+
+        :where(.benchmark-canvas) .lead {
+          font-size: clamp(1rem, 1.35vw, 1.24rem);
+          line-height: 1.34;
+        }
+
+        :where(.benchmark-canvas) .panel {
+          padding: clamp(0.78rem, 1.35vw, 1.08rem);
+        }
+
+        :where(.benchmark-canvas) .matrix {
+          font-size: clamp(0.78rem, 1vw, 0.92rem);
+        }
+
+        :where(.benchmark-canvas) .matrix th,
+        :where(.benchmark-canvas) .matrix td {
+          padding: 0.46rem 0.58rem;
+        }
+
+        :where(.benchmark-canvas) .metric {
+          padding: clamp(0.72rem, 1.2vw, 0.95rem);
+        }
+
+        :where(.benchmark-canvas) .metric .value {
+          font-size: clamp(1.9rem, 3.5vw, 3.15rem);
+        }
+
+        :where(.benchmark-canvas) .plain-list {
+          gap: 0.52rem;
+        }
+
+        :where(.benchmark-canvas) .plain-list li {
+          font-size: clamp(0.86rem, 1.08vw, 1rem);
+          line-height: 1.32;
+        }
+      }
+
       body.export {
         overflow: hidden;
       }
@@ -1371,7 +1431,7 @@
       </section>
 
       <section class="slide" data-title="Benchmark">
-        <div class="canvas spacious">
+        <div class="canvas spacious benchmark-canvas">
           <div class="stack">
             <div class="kicker"><span>7. Hibrit Benchmark</span><span class="rule"></span><span>LLM kapalı test</span></div>
             <h2>5 dosyalık testte hibrit yapı güçlü çiftleri yakaladı ve yanlış pozitif üretmedi.</h2>

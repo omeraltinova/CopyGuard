@@ -259,12 +259,32 @@ async def analyze_assignment(
             },
         )
 
+    if assignment.status == "analyzing" or await _has_active_analysis(session, assignment_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Bu ödev için analiz zaten çalışıyor.",
+                "code": "analysis_already_running",
+            },
+        )
+
     mode = payload.mode if payload else "hybrid"
     skip_llm = (payload.skip_llm if payload else False) and mode == "hybrid"
     modes = ["hybrid", "full_ai"] if mode == "both" else [mode]
+    raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
+    llm_config = llm_config_from_settings(raw_settings)
+    if mode == "hybrid" and payload is not None and not skip_llm and not llm_config.api_key:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": (
+                    "Hibrit AI çağrıları için LLM API key gerekli. "
+                    "AI çağrılarını kapatın veya .env dosyasına API key ekleyin."
+                ),
+                "code": "missing_llm_api_key",
+            },
+        )
     if "full_ai" in modes:
-        raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
-        llm_config = llm_config_from_settings(raw_settings)
         if not llm_config.api_key:
             raise HTTPException(
                 status_code=400,
@@ -274,8 +294,6 @@ async def analyze_assignment(
                 },
             )
 
-    raw_settings = serialize_settings((await session.scalars(select(Setting))).all()) or {}
-    llm_config = llm_config_from_settings(raw_settings)
     runs = [
         AnalysisRun(
             id=str(uuid4()),
@@ -305,7 +323,7 @@ async def analyze_assignment(
         "status": "analyzing",
         "assignment_id": assignment_id,
         "mode": mode,
-        "runs": [serialize_analysis_run(run) for run in runs],
+        "runs": [serialize_analysis_run(run, llm_pair_count=0) for run in runs],
     }
 
 
@@ -524,7 +542,11 @@ async def list_assignment_runs(
             .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
         )
     ).all()
-    return [serialize_analysis_run(run) for run in runs]
+    llm_counts = await _llm_pair_counts_by_run(session, [run.id for run in runs])
+    return [
+        serialize_analysis_run(run, llm_pair_count=llm_counts.get(run.id, 0))
+        for run in runs
+    ]
 
 
 @router.get("/{assignment_id}/runs/compare")
@@ -824,6 +846,30 @@ async def _latest_run(session: AsyncSession, assignment_id: str) -> AnalysisRun 
 async def _has_runs(session: AsyncSession, assignment_id: str) -> bool:
     count = await session.scalar(
         select(func.count(AnalysisRun.id)).where(AnalysisRun.assignment_id == assignment_id)
+    )
+    return bool(count)
+
+
+async def _llm_pair_counts_by_run(session: AsyncSession, run_ids: list[str]) -> dict[str, int]:
+    if not run_ids:
+        return {}
+    rows = await session.execute(
+        select(SimilarityPair.run_id, func.count(SimilarityPair.id))
+        .where(
+            SimilarityPair.run_id.in_(run_ids),
+            SimilarityPair.llm_category.is_not(None),
+        )
+        .group_by(SimilarityPair.run_id)
+    )
+    return {str(run_id): int(count) for run_id, count in rows if run_id is not None}
+
+
+async def _has_active_analysis(session: AsyncSession, assignment_id: str) -> bool:
+    count = await session.scalar(
+        select(func.count(AnalysisRun.id)).where(
+            AnalysisRun.assignment_id == assignment_id,
+            AnalysisRun.status.in_(["queued", "running"]),
+        )
     )
     return bool(count)
 

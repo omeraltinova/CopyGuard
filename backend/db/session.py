@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import DEFAULT_SETTINGS, AppConfig, get_config
@@ -17,9 +17,9 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 def get_engine(config: AppConfig | None = None) -> AsyncEngine:
     global _engine
     if config is not None:
-        return create_async_engine(config.database_url, echo=False)
+        return _create_engine(config.database_url)
     if _engine is None:
-        _engine = create_async_engine(get_config().database_url, echo=False)
+        _engine = _create_engine(get_config().database_url)
     return _engine
 
 
@@ -35,6 +35,37 @@ def get_session_factory(config: AppConfig | None = None) -> async_sessionmaker[A
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with get_session_factory()() as session:
         yield session
+
+
+def _create_engine(database_url: str) -> AsyncEngine:
+    kwargs = {"echo": False}
+    if database_url.startswith("sqlite+aiosqlite"):
+        kwargs["connect_args"] = {"timeout": 30.0}
+    engine = create_async_engine(database_url, **kwargs)
+    if database_url.startswith("sqlite+aiosqlite"):
+        _configure_sqlite(engine)
+    return engine
+
+
+def _configure_sqlite(engine: AsyncEngine) -> None:
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
+
+async def dispose_engine() -> None:
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+    _engine = None
+    _session_factory = None
 
 
 async def init_database(config: AppConfig | None = None) -> None:

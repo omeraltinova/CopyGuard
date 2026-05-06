@@ -51,6 +51,7 @@ type AnalysisStatus = { id: string; status: string; progress: number; analyzed_a
 type AnalysisRun = {
   id: string; assignment_id: string; mode: 'hybrid' | 'full_ai'; status: string; progress: number;
   model: string | null; error_message: string | null; pair_count: number;
+  skip_llm: boolean; llm_pair_count: number | null;
   created_at: string | null; started_at: string | null; completed_at: string | null;
 };
 type PairCompare = {
@@ -501,7 +502,7 @@ export default function Home() {
         analysisMode === 'both' ? 'Hibrit + Tam AI analizi başlatıldı.' :
         analysisMode === 'full_ai' ? 'Tam AI analizi başlatıldı.' :
         hybridSkipLLM ? 'Hibrit analiz başlatıldı (AI çağrısı yok).' :
-        'Hibrit analiz başlatıldı.'
+        'Hibrit analiz başlatıldı (AI çağrıları eşik üstü çiftlerde).'
       );
     });
   }
@@ -1422,6 +1423,9 @@ function RunAccordionItem({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2 text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+          <span className="hidden rounded bg-ink/5 px-1.5 py-0.5 text-ink/55 sm:inline dark:bg-text-primary-dark/10 dark:text-text-primary-dark/55">
+            {analysisRunAiLabel(run)}
+          </span>
           <span className="hidden sm:inline">{run.model ?? 'model yok'}</span>
           <span className="tabular-nums">{run.pair_count} çift</span>
           <span className="hidden sm:inline">{formatDateTime(run.created_at)}</span>
@@ -2569,6 +2573,13 @@ function assignmentPanelTitle(tab: AssignmentTab) {
 function analysisModeLabel(mode: string) {
   const labels: Record<string, string> = { full_ai: 'Tam AI', hybrid: 'Hibrit' };
   return labels[mode] ?? 'Hibrit';
+}
+
+function analysisRunAiLabel(run: AnalysisRun) {
+  const count = run.llm_pair_count ?? 0;
+  if (run.mode === 'full_ai') return `AI: ${count}/${run.pair_count}`;
+  if (run.skip_llm) return 'AI kapalı';
+  return count > 0 ? `AI: ${count} çift` : 'AI sonucu yok';
 }
 
 function runOptionLabel(run: AnalysisRun) {

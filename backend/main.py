@@ -3,9 +3,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from collections.abc import AsyncIterator
 
 import uvicorn
 from fastapi import FastAPI
@@ -17,8 +17,12 @@ from backend.api.courses import router as courses_router
 from backend.api.pairs import router as pairs_router
 from backend.api.settings import router as settings_router
 from backend.api.submissions import router as submissions_router
-from backend.db.session import init_database
-from backend.pipeline.orchestrator import recover_stale_runs
+from backend.db.session import dispose_engine, init_database
+from backend.pipeline.orchestrator import (
+    pause_running_analyses_for_shutdown,
+    recover_stale_runs,
+    shutdown_analysis_tasks,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -29,7 +33,14 @@ INDEX_FILE = STATIC_DIR / "index.html"
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await init_database()
     await recover_stale_runs()
-    yield
+    try:
+        yield
+    finally:
+        await shutdown_analysis_tasks()
+        try:
+            await pause_running_analyses_for_shutdown()
+        finally:
+            await dispose_engine()
 
 
 app = FastAPI(title="CopyGuard", version="0.1.0", lifespan=lifespan)

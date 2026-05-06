@@ -39,10 +39,62 @@ from backend.json_util import json_loads_dict_default
 from backend.pipeline.events import publish_assignment_event
 
 _log = logging.getLogger(__name__)
+_analysis_locks: dict[str, asyncio.Lock] = {}
+_active_analysis_tasks: set[asyncio.Task] = set()
+_shutdown_requested = False
+
+
+async def shutdown_analysis_tasks(timeout: float = 10.0) -> None:
+    global _shutdown_requested
+    _shutdown_requested = True
+    tasks = [task for task in _active_analysis_tasks if not task.done()]
+    if not tasks:
+        return
+
+    _log.info("Çalışan analiz task'ları durduruluyor: %d", len(tasks))
+    for task in tasks:
+        task.cancel()
+
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
+    except asyncio.TimeoutError:
+        _log.warning("Analiz task'ları %s saniyede kapanmadı; süreç kapanışı devam ediyor.", timeout)
+
+
+async def pause_running_analyses_for_shutdown() -> None:
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        assignments = (
+            await session.scalars(select(Assignment).where(Assignment.status == "analyzing"))
+        ).all()
+        runs = (
+            await session.scalars(
+                select(AnalysisRun).where(AnalysisRun.status.in_(["queued", "running"]))
+            )
+        ).all()
+        if not assignments and not runs:
+            return
+
+        for assignment in assignments:
+            assignment.status = "paused"
+        for run in runs:
+            run.status = "paused"
+            run.error_message = "Sunucu kapatıldığı için analiz duraklatıldı."
+        await session.commit()
+
+        for assignment in assignments:
+            publish_assignment_event(assignment.id, _assignment_status_payload(assignment))
+        _log.info(
+            "Sunucu kapanışı nedeniyle analizler duraklatıldı: assignment=%d run=%d",
+            len(assignments),
+            len(runs),
+        )
 
 
 async def recover_stale_runs() -> None:
     """On startup: auto-resume assignments that were mid-analysis when server stopped."""
+    global _shutdown_requested
+    _shutdown_requested = False
     session_factory = get_session_factory()
     async with session_factory() as session:
         stale = (
@@ -105,6 +157,47 @@ async def run_analysis_batch(assignment_id: str, run_requests: list[tuple[str, s
 
 
 async def run_analysis(
+    assignment_id: str,
+    mode: str = "hybrid",
+    run_id: str | None = None,
+    finalize_assignment: bool = True,
+    skip_llm: bool = False,
+    resuming: bool = False,
+) -> bool:
+    if _shutdown_requested:
+        _log.info("Analiz başlatılmadı; sunucu kapanıyor: assignment_id=%s", assignment_id)
+        return False
+
+    lock = _analysis_locks.setdefault(assignment_id, asyncio.Lock())
+    if lock.locked():
+        _log.warning("Analiz zaten çalışıyor: assignment_id=%s", assignment_id)
+        return False
+
+    task = asyncio.current_task()
+    if task is not None:
+        _active_analysis_tasks.add(task)
+    try:
+        async with lock:
+            return await _run_analysis_unlocked(
+                assignment_id,
+                mode=mode,
+                run_id=run_id,
+                finalize_assignment=finalize_assignment,
+                skip_llm=skip_llm,
+                resuming=resuming,
+            )
+    except asyncio.CancelledError:
+        _log.info("Analiz task iptal edildi: assignment_id=%s", assignment_id)
+        raise
+    except Exception:
+        _log.exception("Analiz task beklenmeyen hata ile sonlandı: assignment_id=%s", assignment_id)
+        return False
+    finally:
+        if task is not None:
+            _active_analysis_tasks.discard(task)
+
+
+async def _run_analysis_unlocked(
     assignment_id: str,
     mode: str = "hybrid",
     run_id: str | None = None,
@@ -592,6 +685,9 @@ async def run_analysis(
                         pair.llm_explanation = llm_result.explanation
                     except LLMRateLimitError:
                         llm_disabled_by_rate_limit = True
+                        run.error_message = (
+                            "LLM API rate limiti nedeniyle bu hibrit analizde kalan AI çağrıları atlandı."
+                        )
                         _log.warning(
                             "LLM API rate limiti devam ediyor; bu analizde kalan LLM "
                             "çağrıları atlanacak, çiftler MinHash/embedding ile kaydedilecek.",
@@ -599,6 +695,9 @@ async def run_analysis(
                         )
                     except LLMProviderError:
                         llm_disabled_by_provider_error = True
+                        run.error_message = (
+                            "LLM API istemci/ödeme hatası nedeniyle kalan AI çağrıları atlandı."
+                        )
                         _log.warning(
                             "LLM API istemci/ödeme hatası verdi; bu hibrit analizde kalan LLM "
                             "çağrıları atlanacak, lokal skorlar kaydedilecek.",
@@ -633,6 +732,10 @@ async def run_analysis(
             await _finalize_assignment_if_needed(session, assignment, True, finalize_assignment)
             _log.info("Analiz bitti: assignment_id=%s", assignment_id)
             return True
+        except asyncio.CancelledError:
+            _log.info("Analiz iptal edildi, açık transaction geri alınıyor: assignment_id=%s", assignment_id)
+            await session.rollback()
+            raise
         except Exception as exc:
             error = _friendly_error_message(exc)
             _log.exception("Analiz başarısız: assignment_id=%s (%s)", assignment_id, error)
@@ -641,14 +744,22 @@ async def run_analysis(
             if _run_id is not None:
                 run = await session.get(AnalysisRun, _run_id)
                 if run is not None:
-                    await _finish_run(
-                        session, run, status="failed", progress=run.progress, error_message=error
-                    )
+                    try:
+                        await _finish_run(
+                            session, run, status="failed", progress=run.progress, error_message=error
+                        )
+                    except Exception:
+                        _log.exception("Analiz hata durumu kaydedilemedi: run_id=%s", _run_id)
+                        await session.rollback()
             if assignment is not None and finalize_assignment:
                 assignment.status = "failed"
                 assignment.progress = 0.0
-                await session.commit()
-                publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+                try:
+                    await session.commit()
+                    publish_assignment_event(assignment_id, _assignment_status_payload(assignment))
+                except Exception:
+                    _log.exception("Ödev hata durumu kaydedilemedi: assignment_id=%s", assignment_id)
+                    await session.rollback()
             return False
 
 
@@ -923,8 +1034,12 @@ async def _run_full_ai_analysis(
             if not w.done():
                 w.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
-        # flush any uncommitted work
-        await session.commit()
+        current_task = asyncio.current_task()
+        if current_task is not None and current_task.cancelling():
+            await session.rollback()
+        else:
+            # flush any uncommitted work
+            await session.commit()
 
     if fatal_error is not None:
         _log.error("Tam AI analizi LLM hatası nedeniyle durduruldu: %s", fatal_error)
@@ -1029,7 +1144,8 @@ async def _finish_run(
     run.progress = progress
     if pair_count is not None:
         run.pair_count = pair_count
-    run.error_message = error_message
+    if error_message is not None or status == "failed":
+        run.error_message = error_message
     run.completed_at = datetime.now(timezone.utc)
     await session.commit()
 
@@ -1086,11 +1202,6 @@ async def _compute_semantic_results(
     threshold: float,
     model_name: str,
 ):
-    await session.execute(
-        delete(EmbeddingChunk).where(
-            EmbeddingChunk.submission_id.in_([submission.id for submission in submissions])
-        )
-    )
     cache_dir = str(get_config().models_dir)
     _log.info(
         "Embedding modeli: %s (ilk cümle vektöründe ağır yükleme/indirme; sentence_transformers logu üstte görünür).",
@@ -1104,6 +1215,7 @@ async def _compute_semantic_results(
         n = len(chunks_by_submission[sub.id])
         _log.info("  + %s: %d cümle (>=5 kelime)", sub.student_name or sub.filename, n)
     vectors_by_submission = {}
+    embedding_rows = []
     n_sub = len(submissions)
 
     for i, submission in enumerate(submissions, start=1):
@@ -1120,16 +1232,32 @@ async def _compute_semantic_results(
         _log.info("  -> tamam (%.1f s)", time.perf_counter() - t_enc)
         vectors_by_submission[submission.id] = vectors
         for chunk, vector in zip(chunks, vectors, strict=False):
-            session.add(
-                EmbeddingChunk(
-                    submission_id=submission.id,
-                    sentence_index=chunk.sentence_index,
-                    sentence_text=chunk.text,
-                    char_start=chunk.char_start,
-                    char_end=chunk.char_end,
-                    embedding=serialize_vector(vector),
+            embedding_rows.append(
+                (
+                    submission.id,
+                    chunk.sentence_index,
+                    chunk.text,
+                    chunk.char_start,
+                    chunk.char_end,
+                    serialize_vector(vector),
                 )
             )
+
+    submission_ids = [submission.id for submission in submissions]
+    await session.execute(
+        delete(EmbeddingChunk).where(EmbeddingChunk.submission_id.in_(submission_ids))
+    )
+    for submission_id, sentence_index, sentence_text, char_start, char_end, embedding in embedding_rows:
+        session.add(
+            EmbeddingChunk(
+                submission_id=submission_id,
+                sentence_index=sentence_index,
+                sentence_text=sentence_text,
+                char_start=char_start,
+                char_end=char_end,
+                embedding=embedding,
+            )
+        )
     await session.commit()
     n_pairs_oe = max(1, len(submissions) * (len(submissions) - 1) // 2)
     _log.info(

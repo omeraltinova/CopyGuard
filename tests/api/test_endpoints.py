@@ -224,9 +224,18 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             assert upload_response.status_code == 201
             assert len(upload_response.json()["uploaded"]) == 2
 
+            hybrid_ai_response = await client.post(
+                f"/api/assignments/{assignment_id}/analyze",
+                json={"mode": "hybrid"},
+            )
+            assert hybrid_ai_response.status_code == 400
+            assert hybrid_ai_response.json()["detail"]["code"] == "missing_llm_api_key"
+
             analyze_response = await client.post(f"/api/assignments/{assignment_id}/analyze")
             assert analyze_response.status_code == 202
             assert analyze_response.json()["runs"][0]["mode"] == "hybrid"
+            assert analyze_response.json()["runs"][0]["skip_llm"] is False
+            assert analyze_response.json()["runs"][0]["llm_pair_count"] == 0
 
             status_response = await client.get(f"/api/assignments/{assignment_id}/status")
             assert status_response.status_code == 200
@@ -235,6 +244,7 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             runs_response = await client.get(f"/api/assignments/{assignment_id}/runs")
             assert runs_response.status_code == 200
             assert len(runs_response.json()) == 1
+            assert runs_response.json()[0]["llm_pair_count"] == 0
 
             reset_response = await client.post(f"/api/assignments/{assignment_id}/reset-analysis")
             assert reset_response.status_code == 200
@@ -339,6 +349,66 @@ async def test_upload_only_skipped_files_returns_400(tmp_path: Path, monkeypatch
             )
             assert upload_response.status_code == 400
             assert upload_response.json()["detail"]["code"] == "no_valid_uploads"
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_analyze_rejects_active_assignment(tmp_path: Path, monkeypatch) -> None:
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
+    await init_database(config)
+    session_factory = get_session_factory(config)
+
+    async def override_session():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_session
+
+    async with session_factory() as session:
+        session.add_all(
+            [
+                Course(id="active-course", name="Course"),
+                Assignment(
+                    id="active-assignment",
+                    course_id="active-course",
+                    title="Assignment",
+                    status="analyzing",
+                    progress=0.25,
+                ),
+                Submission(
+                    id="active-s1",
+                    assignment_id="active-assignment",
+                    student_name="A",
+                    filename="a.txt",
+                    file_path="a.txt",
+                    extracted_text="metin a",
+                ),
+                Submission(
+                    id="active-s2",
+                    assignment_id="active-assignment",
+                    student_name="B",
+                    filename="b.txt",
+                    file_path="b.txt",
+                    extracted_text="metin b",
+                ),
+                AnalysisRun(
+                    id="active-run",
+                    assignment_id="active-assignment",
+                    mode="hybrid",
+                    status="running",
+                    progress=0.25,
+                ),
+            ]
+        )
+        await session.commit()
+
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post("/api/assignments/active-assignment/analyze")
+            assert response.status_code == 409
+            assert response.json()["detail"]["code"] == "analysis_already_running"
     finally:
         app.dependency_overrides.clear()
 

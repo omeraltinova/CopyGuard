@@ -16,7 +16,7 @@ from backend.core.shingling import word_shingles
 from backend.db.models import Assignment, Course, Submission
 from backend.db.session import get_session_factory, init_database
 
-SAMPLE_DIR = Path(__file__).resolve().parent / "ornek-odevler"
+SAMPLE_DIR = Path(__file__).resolve().parent / "materials" / "sample-assignments"
 
 # Her odev: baslik + (dosya -> ogrenci adi) eslemesi
 ASSIGNMENTS: list[tuple[str, dict[str, str]]] = [
@@ -109,7 +109,7 @@ async def seed() -> None:
 
             print(f"  ... analiz baslatiliyor ({len(files)} dosya)")
             await run_analysis(assignment.id)
-            print(f"  ... analiz tamamlandi")
+            print("  ... analiz tamamlandi")
 
     print("\nTum odevler hazirlandi.")
     print("UI: http://127.0.0.1:8000")

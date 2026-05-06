@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLES = ROOT / "ornek-odevler"
+SAMPLES = ROOT / "materials" / "sample-assignments"
 MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
@@ -32,7 +32,7 @@ def main() -> None:
 
     docx_files = sorted(SAMPLES.glob("*.docx"))
     if not docx_files:
-        print("Hata: ornek-odevler/ altında .docx yok.", file=sys.stderr)
+        print("Hata: materials/sample-assignments/ altında .docx yok.", file=sys.stderr)
         sys.exit(1)
 
     with httpx.Client(timeout=120.0) as client:

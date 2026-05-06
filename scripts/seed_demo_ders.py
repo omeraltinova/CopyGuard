@@ -26,7 +26,7 @@ from backend.db.models import Assignment, Course, Submission
 from backend.db.session import get_session_factory, init_database
 
 ROOT = Path(__file__).resolve().parent.parent
-SAMPLE_DIR = ROOT / "ornek-odevler"
+SAMPLE_DIR = ROOT / "materials" / "sample-assignments"
 
 # At least two files so analysis can run later
 FILES: dict[str, str] = {
@@ -77,7 +77,7 @@ async def main() -> None:
 
         if len(staged) < 2:
             raise SystemExit(
-                "En az 2 örnek dosya gerekli. `ornek-odevler/` içeriğini kontrol edin."
+                "En az 2 örnek dosya gerekli. `materials/sample-assignments/` içeriğini kontrol edin."
             )
 
         cleaned_list = clean_corpus_texts([s[4] for s in staged])

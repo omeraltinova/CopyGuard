@@ -21,10 +21,15 @@ Optional overrides (lock UI/database values when set):
 | `KOPYA_TESPIT_LLM_FULL_AI_MAX_CHARS_PER_SUBMISSION` | Truncation per file in full-AI mode |
 | `KOPYA_TESPIT_LLM_MAX_RETRIES`, `KOPYA_TESPIT_LLM_RETRY_*`, `KOPYA_TESPIT_LLM_REQUEST_DELAY_SECONDS` | Retry/backoff on 429 |
 | `KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL` | HuggingFace id for sentence-transformers |
+| `KOPYA_TESPIT_APP_DIR` | Overrides the app data directory (`app.db`, uploads, settings, model cache) |
 
 Logging: `KOPYA_TESPIT_LOG_LEVEL` (default `INFO`).
 
 Full commented template: [.env.example](../.env.example).
+
+## Public repository note
+
+Do not commit `.env`, API keys, downloaded models, uploaded assignments, or local SQLite files. The repository ignores those paths by default; keep real runtime data under `~/.kopya-tespit/` or another private `KOPYA_TESPIT_APP_DIR`.
 
 ## Application directory (`~/.kopya-tespit`)
 
@@ -50,5 +55,5 @@ Effective settings used by the pipeline merge defaults + stored JSON + env; see 
 
 ## Related documentation
 
-- Threshold tables and hybrid scoring bands: [README.md](../README.md) “Tespit Katmanlari”.
+- Quick start and environment summary: [README.md](../README.md).
 - Full JSON schema and pipeline triggers: [PLAN.md](../PLAN.md) §6–7.

@@ -6,7 +6,7 @@ This benchmark uses five formatted Turkish `.docx` assignment files to test Copy
 
 ## Test Files
 
-Files are stored in `benchmark/hybrid_no_llm/files/`.
+Files are stored in `materials/benchmarks/hybrid-no-llm/files/`.
 
 | File | Student | Scenario |
 |---|---:|---|
@@ -29,7 +29,7 @@ All files include a title, metadata table, numbered Turkish section headings, pa
 | Database/app dir | Isolated temp dir: `/private/tmp/copyguard-benchmark-1778004015` |
 | Embedding model | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` |
 | Runtime | 94.378 seconds |
-| Raw output | `benchmark/hybrid_no_llm/raw_results.json` |
+| Raw output | `materials/benchmarks/hybrid-no-llm/raw_results.json` |
 
 The default project embedding model is `intfloat/multilingual-e5-large`, but this run used the smaller multilingual MiniLM model through `KOPYA_TESPIT_EMBEDDING_LOCAL_MODEL` to keep the benchmark practical in the local environment while still exercising the embedding path.
 

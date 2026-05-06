@@ -39,7 +39,7 @@ flowchart LR
 | `backend/db/` | SQLAlchemy models, async session, startup migrations |
 | `frontend/` | Next.js App Router UI; `npm run build` copies output into `backend/static/` |
 | `tests/` | pytest: core, API, AI, eval |
-| `ornek-odevler/` | Sample `.docx` files for manual and benchmark testing |
+| `materials/` | Public demo assets: sample assignments, benchmark datasets/results, presentations |
 
 ## Analysis flow (hybrid, simplified)
 
@@ -55,4 +55,4 @@ For thresholds, trigger logic, and ER diagram detail, see [PLAN.md](../PLAN.md) 
 | Mode | Command | URLs |
 |------|---------|------|
 | Production-style | `make start-all` | Single origin: app at `http://127.0.0.1:8000` |
-| Development | `make dev` | Frontend `http://localhost:3000`, API `http://127.0.0.1:8000` (configure API base in frontend if needed) |
+| Development | `make dev` | Frontend `http://localhost:3000`, API `http://127.0.0.1:8000` (`/api/*` is proxied by the Next.js route handler) |

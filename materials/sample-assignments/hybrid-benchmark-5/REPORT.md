@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Dataset folder: `ornek-odevler/hybrid_benchmark_5/`
+- Dataset folder: `materials/sample-assignments/hybrid-benchmark-5/`
 - File format: UTF-8 `.txt` (supported by the app upload pipeline)
 - Run mode: `hybrid`
 - LLM usage: disabled with `skip_llm=true`

@@ -198,7 +198,7 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             assert assignment_response.status_code == 201
             assignment_id = assignment_response.json()["id"]
 
-            sample = Path("ornek-odevler/yapay_zeka_original.docx")
+            sample = Path("materials/sample-assignments/yapay_zeka_original.docx")
             with sample.open("rb") as first, sample.open("rb") as second:
                 upload_response = await client.post(
                     f"/api/assignments/{assignment_id}/submissions",
@@ -598,7 +598,7 @@ async def test_get_submission_detail_and_download(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(courses_api, "get_config", lambda: config)
     app.dependency_overrides[get_session] = override_session
 
-    sample = Path("ornek-odevler/yapay_zeka_original.docx")
+    sample = Path("materials/sample-assignments/yapay_zeka_original.docx")
 
     try:
         transport = httpx.ASGITransport(app=app)

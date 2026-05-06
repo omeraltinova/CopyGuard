@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..", "..");
-const htmlPath = path.join(projectRoot, "docs", "copyguard-ai-sunumu.html");
-const pdfPath = path.join(projectRoot, "docs", "copyguard-ai-sunumu.pdf");
+const presentationDir = path.join(projectRoot, "materials", "presentations", "copyguard-ai");
+const htmlPath = path.join(presentationDir, "copyguard-ai-sunumu.html");
+const pdfPath = path.join(presentationDir, "copyguard-ai-sunumu.pdf");
 
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({

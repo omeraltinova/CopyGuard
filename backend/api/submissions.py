@@ -7,7 +7,8 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.cleanup import delete_submission_and_reset_analysis
-from backend.api.serializers import serialize_submission_detail
+from backend.api.schemas import SubmissionUpdate
+from backend.api.serializers import serialize_submission, serialize_submission_detail
 from backend.config import get_config
 from backend.db.models import Assignment, Submission
 from backend.db.session import get_session
@@ -75,6 +76,26 @@ async def download_submission_file(
         media_type=media_type,
         headers={"Content-Disposition": f'inline; filename="{submission.filename}"'},
     )
+
+
+@router.patch("/{submission_id}")
+async def update_submission(
+    submission_id: str,
+    payload: SubmissionUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    submission = await session.get(Submission, submission_id)
+    if submission is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"}
+        )
+
+    if payload.included_in_analysis is not None:
+        submission.included_in_analysis = bool(payload.included_in_analysis)
+
+    await session.commit()
+    await session.refresh(submission)
+    return serialize_submission(submission)
 
 
 @router.delete("/{submission_id}", status_code=204)

@@ -248,13 +248,16 @@ async def analyze_assignment(
         )
 
     submission_count = await session.scalar(
-        select(func.count(Submission.id)).where(Submission.assignment_id == assignment_id)
+        select(func.count(Submission.id)).where(
+            Submission.assignment_id == assignment_id,
+            Submission.included_in_analysis.is_(True),
+        )
     )
     if (submission_count or 0) < 2:
         raise HTTPException(
             status_code=400,
             detail={
-                "error": "Analiz için en az iki dosya yükleyin.",
+                "error": "Analize dahil en az iki dosya gerekli.",
                 "code": "not_enough_submissions",
             },
         )

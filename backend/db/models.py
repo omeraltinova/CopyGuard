@@ -92,6 +92,7 @@ class Submission(Base):
     sections_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     topic_cluster: Mapped[int | None] = mapped_column(Integer, nullable=True)
     topic_keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
+    included_in_analysis: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     uploaded_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     assignment: Mapped[Assignment] = relationship(back_populates="submissions")

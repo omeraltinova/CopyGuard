@@ -30,6 +30,10 @@ class AnalysisRequest(BaseModel):
     skip_llm: bool = False
 
 
+class SubmissionUpdate(BaseModel):
+    included_in_analysis: bool | None = None
+
+
 class PairUpdate(BaseModel):
     reviewed: bool | None = None
     flagged: bool | None = None

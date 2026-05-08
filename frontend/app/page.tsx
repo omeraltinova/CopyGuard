@@ -2,7 +2,7 @@
 
 import { ChangeEvent, FormEvent, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Eye, FileUp, Flag,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, FileUp, Flag,
   Maximize2, Moon, Pause, Pencil, Play, Plus, RefreshCw, Search, Settings, StopCircle, Sun, Trash2, X,
 } from 'lucide-react';
 import { apiForm, apiGet, apiJson } from '@/lib/api';
@@ -23,6 +23,7 @@ type Assignment = {
 type Submission = {
   id: string; student_name: string; filename: string; text_length: number;
   topic_cluster: number | null; topic_keywords: string[];
+  included_in_analysis: boolean;
 };
 type SubmissionDetail = Submission & { extracted_text: string };
 type SpanKind = 'exact' | 'semantic' | 'mixed';
@@ -258,6 +259,8 @@ export default function Home() {
   }, [assignment?.status, selectedAssignmentId, selectedCourseId]);
 
   const submissionsList = assignment?.submissions ?? [];
+  const includedSubmissionsCount = submissionsList.filter(s => s.included_in_analysis).length;
+  const excludedSubmissionsCount = submissionsList.length - includedSubmissionsCount;
   useEffect(() => {
     const el = selectAllRef.current;
     if (!el || !submissionBulkMode) return;
@@ -371,6 +374,18 @@ export default function Home() {
       await apiJson(`/api/assignments/${aid}`, 'DELETE');
       if (selectedAssignmentId === aid) { setSaId(''); setAssignment(null); setPairs([]); setRuns([]); setSelectedRunId(''); setRunComparison(null); setSelectedPair(null); }
       await refreshSelCourse(); setMessage('Ödev silindi.');
+    });
+  }
+  async function toggleSubmissionInclusion(sid: string, included: boolean) {
+    await runAction(async () => {
+      await apiJson(`/api/submissions/${sid}`, 'PATCH', { included_in_analysis: included });
+      if (submissionPreview?.id === sid) {
+        setSubmissionPreview(prev => prev ? { ...prev, included_in_analysis: included } : prev);
+      }
+      if (selectedAssignmentId) {
+        await refreshAssignment(selectedAssignmentId);
+      }
+      setMessage(included ? 'Dosya analize dahil edildi.' : 'Dosya analizden çıkarıldı.');
     });
   }
   async function deleteSubmission(sid: string) {
@@ -850,7 +865,13 @@ export default function Home() {
                     <div className="grid gap-2 sm:grid-cols-4">
                       <Metric label="Durum" value={assignment.status} />
                       <Metric label="İlerleme" value={`${Math.round(assignment.progress * 100)}%`} />
-                      <Metric label="Dosya" value={String(assignment.submission_count)} />
+                      <Metric
+                        label="Dosya"
+                        value={excludedSubmissionsCount > 0
+                          ? `${includedSubmissionsCount} / ${assignment.submission_count}`
+                          : String(assignment.submission_count)}
+                        hint={excludedSubmissionsCount > 0 ? `${excludedSubmissionsCount} dışlandı` : undefined}
+                      />
                       <Metric label="Çift" value={String(assignment.pair_count)} />
                     </div>
                     {(assignment.status === 'analyzing' || assignment.status === 'paused') && (
@@ -931,7 +952,7 @@ export default function Home() {
                           <StopCircle className="mr-1.5 inline h-4 w-4" />Yarıda bırak
                         </button>
                       </>) : (
-                        <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy || assignment.submission_count < 2} onClick={() => void analyze()}>
+                        <button className="rounded bg-ember py-3 text-sm font-bold text-paper transition hover:opacity-80 disabled:opacity-40 dark:bg-ember/80 dark:text-text-primary-dark" disabled={busy || includedSubmissionsCount < 2} onClick={() => void analyze()}>
                           <Search className="mr-1.5 inline h-4 w-4" />{analysisButtonText(assignment.status, analysisMode)}
                         </button>
                       )}
@@ -1010,9 +1031,11 @@ export default function Home() {
                         {(assignment.submissions ?? []).slice(0, 8).map(sub => (
                           <div
                             key={sub.id}
-                            className={`group flex items-stretch rounded border border-ink/10 bg-paper text-sm transition hover:border-ink/25 dark:border-text-primary-dark/10 dark:bg-surface-dark dark:hover:border-text-primary-dark/25 ${
-                              submissionBulkMode ? 'gap-1' : ''
-                            }`}
+                            className={`group flex items-stretch rounded border bg-paper text-sm transition dark:bg-surface-dark ${
+                              sub.included_in_analysis
+                                ? 'border-ink/10 hover:border-ink/25 dark:border-text-primary-dark/10 dark:hover:border-text-primary-dark/25'
+                                : 'border-dashed border-ink/15 opacity-60 dark:border-text-primary-dark/15'
+                            } ${submissionBulkMode ? 'gap-1' : ''}`}
                           >
                             {submissionBulkMode && (
                               <label
@@ -1037,6 +1060,11 @@ export default function Home() {
                                 <Eye className="h-3 w-3 shrink-0 opacity-60" />
                                 {sub.filename}
                               </span>
+                              {!sub.included_in_analysis && (
+                                <span className="mt-1 inline-block rounded bg-ink/10 px-1.5 py-[1px] text-[10px] font-medium text-ink/60 dark:bg-text-primary-dark/15 dark:text-text-primary-dark/60">
+                                  Analiz dışı
+                                </span>
+                              )}
                               {sub.topic_cluster !== null && (
                                 <span className="mt-1 block truncate text-[10px] text-moss dark:text-brass">
                                   Konu {sub.topic_cluster + 1}
@@ -1044,6 +1072,26 @@ export default function Home() {
                                     ? `: ${sub.topic_keywords.slice(0, 4).join(', ')}`
                                     : ''}
                                 </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className={`shrink-0 rounded px-2 py-2 transition disabled:opacity-50 ${
+                                sub.included_in_analysis
+                                  ? 'text-moss hover:bg-moss/10 dark:text-brass dark:hover:bg-brass/10'
+                                  : 'text-ink/35 hover:bg-ink/10 hover:text-ink dark:text-text-primary-dark/35 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark'
+                              }`}
+                              title={sub.included_in_analysis ? 'Analizden çıkar' : 'Analize dahil et'}
+                              disabled={busy}
+                              onClick={e => {
+                                e.stopPropagation();
+                                void toggleSubmissionInclusion(sub.id, !sub.included_in_analysis);
+                              }}
+                            >
+                              {sub.included_in_analysis ? (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              ) : (
+                                <Circle className="h-3.5 w-3.5" />
                               )}
                             </button>
                             <button
@@ -1166,6 +1214,7 @@ export default function Home() {
           onToggleSelect={toggleSubmissionSelected}
           onOpenPreview={sid => void openSubmissionPreview(sid)}
           onDelete={sid => void deleteSubmission(sid)}
+          onToggleInclusion={(sid, included) => void toggleSubmissionInclusion(sid, included)}
           onClose={() => setSubmissionsPopupOpen(false)}
         />
       )}
@@ -1807,7 +1856,7 @@ function SubmissionPreviewModal({
 
 function SubmissionsListModal({
   submissions, bulkMode, selectedIds, busy,
-  onToggleSelect, onOpenPreview, onDelete, onClose,
+  onToggleSelect, onOpenPreview, onDelete, onToggleInclusion, onClose,
 }: {
   submissions: Submission[];
   bulkMode: boolean;
@@ -1816,6 +1865,7 @@ function SubmissionsListModal({
   onToggleSelect: (id: string) => void;
   onOpenPreview: (id: string) => void;
   onDelete: (id: string) => void;
+  onToggleInclusion: (id: string, included: boolean) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -1843,7 +1893,15 @@ function SubmissionsListModal({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink/10 px-4 py-3 dark:border-text-primary-dark/10">
           <div>
             <h3 className="text-sm font-bold">Tüm dosyalar</h3>
-            <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">{submissions.length} dosya</p>
+            <p className="text-[11px] text-ink/50 dark:text-text-primary-dark/50">
+              {submissions.length} dosya
+              {submissions.some(s => !s.included_in_analysis) && (
+                <>
+                  {' · '}
+                  <span className="text-moss dark:text-brass">{submissions.filter(s => s.included_in_analysis).length} analize dahil</span>
+                </>
+              )}
+            </p>
           </div>
           <button
             type="button"
@@ -1876,7 +1934,14 @@ function SubmissionsListModal({
           ) : (
             <div className="divide-y divide-ink/8 dark:divide-text-primary-dark/8">
               {filtered.map(sub => (
-                <div key={sub.id} className="flex items-center gap-2 px-3 py-2.5 hover:bg-ink/[0.025] dark:hover:bg-text-primary-dark/[0.04]">
+                <div
+                  key={sub.id}
+                  className={`flex items-center gap-2 px-3 py-2.5 transition ${
+                    sub.included_in_analysis
+                      ? 'hover:bg-ink/[0.025] dark:hover:bg-text-primary-dark/[0.04]'
+                      : 'opacity-60 hover:opacity-80'
+                  }`}
+                >
                   {bulkMode && (
                     <input
                       type="checkbox"
@@ -1894,11 +1959,29 @@ function SubmissionsListModal({
                     <p className="flex items-center gap-1 truncate text-[11px] text-ink/45 dark:text-text-primary-dark/45">
                       <Eye className="h-3 w-3 shrink-0 opacity-60" />{sub.filename}
                     </p>
+                    {!sub.included_in_analysis && (
+                      <span className="mt-0.5 inline-block rounded bg-ink/10 px-1.5 py-[1px] text-[10px] font-medium text-ink/60 dark:bg-text-primary-dark/15 dark:text-text-primary-dark/60">
+                        Analiz dışı
+                      </span>
+                    )}
                     {sub.topic_cluster !== null && (
                       <p className="truncate text-[10px] text-moss dark:text-brass">
                         Konu {sub.topic_cluster + 1}{sub.topic_keywords.length ? `: ${sub.topic_keywords.slice(0, 4).join(', ')}` : ''}
                       </p>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={`shrink-0 rounded p-1.5 transition disabled:opacity-40 ${
+                      sub.included_in_analysis
+                        ? 'text-moss hover:bg-moss/10 dark:text-brass dark:hover:bg-brass/10'
+                        : 'text-ink/35 hover:bg-ink/10 hover:text-ink dark:text-text-primary-dark/35 dark:hover:bg-text-primary-dark/10 dark:hover:text-text-primary-dark'
+                    }`}
+                    title={sub.included_in_analysis ? 'Analizden çıkar' : 'Analize dahil et'}
+                    onClick={() => onToggleInclusion(sub.id, !sub.included_in_analysis)}
+                  >
+                    {sub.included_in_analysis ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Circle className="h-3.5 w-3.5" />}
                   </button>
                   <button
                     type="button"
@@ -2439,11 +2522,12 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="rounded border border-ink/10 bg-parchment/50 p-3 transition dark:border-text-primary-dark/10 dark:bg-panel-dark/50">
       <span className="text-[10px] font-medium uppercase tracking-[0.15em] text-moss dark:text-brass">{label}</span>
       <strong className="mt-0.5 block text-lg tabular-nums">{value}</strong>
+      {hint && <span className="mt-0.5 block text-[10px] text-ink/55 dark:text-text-primary-dark/55">{hint}</span>}
     </div>
   );
 }

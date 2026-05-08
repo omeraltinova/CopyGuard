@@ -651,3 +651,61 @@ async def test_get_submission_detail_and_download(tmp_path: Path, monkeypatch) -
             assert len(dl.content) > 0
     finally:
         app.dependency_overrides.clear()
+
+
+async def test_toggle_submission_inclusion_blocks_analyze_when_too_few_included(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = AppConfig(_env_file=(), app_dir=tmp_path / "app-data", openrouter_api_key=None)
+    monkeypatch.setattr(config_module, "get_config", lambda: config)
+    await init_database(config)
+    session_factory = get_session_factory(config)
+
+    async def override_session():
+        async with session_factory() as session:
+            yield session
+
+    monkeypatch.setattr(submissions_api, "get_config", lambda: config)
+    monkeypatch.setattr(assignments_api, "get_config", lambda: config)
+    app.dependency_overrides[get_session] = override_session
+
+    try:
+        sub_a, sub_b = await _seed_analyzed_assignment(
+            session_factory,
+            config,
+            course_id="course-include",
+            assignment_id="include-assignment",
+        )
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            ass = await client.get("/api/assignments/include-assignment")
+            assert ass.status_code == 200
+            for sub in ass.json()["submissions"]:
+                assert sub["included_in_analysis"] is True
+
+            patch = await client.patch(
+                f"/api/submissions/{sub_a}",
+                json={"included_in_analysis": False},
+            )
+            assert patch.status_code == 200
+            assert patch.json()["included_in_analysis"] is False
+
+            ass = await client.get("/api/assignments/include-assignment")
+            subs = {s["id"]: s for s in ass.json()["submissions"]}
+            assert subs[sub_a]["included_in_analysis"] is False
+            assert subs[sub_b]["included_in_analysis"] is True
+            assert ass.json()["pair_count"] == 1
+
+            analyze = await client.post("/api/assignments/include-assignment/analyze")
+            assert analyze.status_code == 400
+            assert analyze.json()["detail"]["code"] == "not_enough_submissions"
+
+            patch = await client.patch(
+                f"/api/submissions/{sub_a}",
+                json={"included_in_analysis": True},
+            )
+            assert patch.status_code == 200
+            assert patch.json()["included_in_analysis"] is True
+    finally:
+        app.dependency_overrides.clear()

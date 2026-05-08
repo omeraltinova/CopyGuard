@@ -243,7 +243,10 @@ async def _run_analysis_unlocked(
             submissions = (
                 await session.scalars(
                     select(Submission)
-                    .where(Submission.assignment_id == assignment_id)
+                    .where(
+                        Submission.assignment_id == assignment_id,
+                        Submission.included_in_analysis.is_(True),
+                    )
                     .order_by(Submission.uploaded_at.asc())
                 )
             ).all()

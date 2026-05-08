@@ -132,6 +132,10 @@ async def migrate_schema(connection) -> None:
         await connection.execute(text("ALTER TABLE submissions ADD COLUMN topic_cluster INTEGER"))
     if "topic_keywords" not in sub_cols:
         await connection.execute(text("ALTER TABLE submissions ADD COLUMN topic_keywords TEXT"))
+    if "included_in_analysis" not in sub_cols:
+        await connection.execute(
+            text("ALTER TABLE submissions ADD COLUMN included_in_analysis BOOLEAN DEFAULT 1")
+        )
     if "max_section_semantic" not in pair_cols:
         await connection.execute(text("ALTER TABLE similarity_pairs ADD COLUMN max_section_semantic REAL"))
     if "max_section_ngram" not in pair_cols:

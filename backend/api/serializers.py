@@ -58,6 +58,7 @@ def serialize_submission(submission: Submission) -> dict[str, Any]:
         "text_length": len(submission.extracted_text or ""),
         "topic_cluster": submission.topic_cluster,
         "topic_keywords": json_loads_list_default(submission.topic_keywords, []),
+        "included_in_analysis": bool(submission.included_in_analysis),
     }
 
 

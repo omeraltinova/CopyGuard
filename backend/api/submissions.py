@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api._analysis_state import has_active_analysis
 from backend.api.cleanup import delete_submission_and_reset_analysis
 from backend.api.schemas import SubmissionUpdate
 from backend.api.serializers import serialize_submission, serialize_submission_detail
@@ -106,6 +107,15 @@ async def delete_submission(
     if submission is None:
         raise HTTPException(
             status_code=404, detail={"error": "Dosya bulunamadı.", "code": "submission_not_found"}
+        )
+
+    if await has_active_analysis(session, submission.assignment_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Analiz çalışırken dosya silinemez. Önce 'Durdur' butonuna basın.",
+                "code": "analysis_in_progress",
+            },
         )
 
     file_path = Path(submission.file_path)

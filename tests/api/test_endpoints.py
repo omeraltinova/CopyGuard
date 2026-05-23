@@ -157,6 +157,10 @@ async def test_course_assignment_upload_settings_flow(tmp_path: Path, monkeypatc
             assert assignment is not None
             assignment.status = "completed"
             assignment.progress = 1.0
+            run = await session.get(AnalysisRun, run_id)
+            assert run is not None
+            run.status = "completed"
+            run.progress = 1.0
             await session.commit()
         return True
 

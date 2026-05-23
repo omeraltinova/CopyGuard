@@ -195,6 +195,11 @@ async def run_analysis(
     finally:
         if task is not None:
             _active_analysis_tasks.discard(task)
+        # Drop the lock entry once nobody holds it to keep the dict from
+        # growing unbounded as new assignment ids are processed.
+        held = _analysis_locks.get(assignment_id)
+        if held is not None and not held.locked():
+            _analysis_locks.pop(assignment_id, None)
 
 
 async def _run_analysis_unlocked(
@@ -850,12 +855,14 @@ async def _run_full_ai_analysis(
         raise RuntimeError("Tam AI analizi için LLM API key gerekli.")
 
     llm_cfg = effective.get("llm", {}) or {}
-    max_chars = _positive_int(llm_cfg.get("full_ai_max_chars_per_submission"), default=12000)
+    max_chars = max(
+        1000, _positive_int(llm_cfg.get("full_ai_max_chars_per_submission"), default=12000)
+    )
     target_concurrency = _positive_int(llm_cfg.get("full_ai_concurrency"), default=4)
     target_concurrency = max(1, min(target_concurrency, 16))
 
     all_pair_keys = [
-        (submission_a.id, submission_b.id)
+        _pair_key(submission_a.id, submission_b.id)
         for index, submission_a in enumerate(submissions)
         for submission_b in submissions[index + 1 :]
     ]
@@ -871,7 +878,7 @@ async def _run_full_ai_analysis(
                 )
             )
         ).all()
-        done_keys = {(r[0], r[1]) for r in done_rows}
+        done_keys = {_pair_key(r[0], r[1]) for r in done_rows}
         initial_done_count = len(done_keys)
         all_pair_keys = [pk for pk in all_pair_keys if pk not in done_keys]
         _log.info(
@@ -948,10 +955,21 @@ async def _run_full_ai_analysis(
                 await limiter.release_rate_limited(retry_after)
                 work_queue.put_nowait(pk)  # retry after cooldown
                 continue
-            except Exception as exc:
+            except LLMProviderError as exc:
+                # Auth/payment/4xx — global problem, can't be recovered by retry.
                 await limiter.release_error()
                 await result_queue.put(("error", pk, None, exc))
                 return
+            except Exception as exc:
+                # Transient (timeout, exhausted retries, parse failure). Skip
+                # this pair but keep the worker alive so a single bad call
+                # doesn't kill the whole analysis.
+                _log.warning(
+                    "Tam AI: çift atlandı (%s/%s): %s", pk[0], pk[1], exc, exc_info=True
+                )
+                await limiter.release_error()
+                await result_queue.put(("skip", pk, None, exc))
+                continue
             await limiter.release_success()
             await result_queue.put(("ok", pk, llm_result, None))
 
@@ -985,6 +1003,14 @@ async def _run_full_ai_analysis(
             if kind == "error":
                 fatal_error = err
                 break
+
+            if kind == "skip":
+                completed += 1
+                # Surface the partial-failure state on the run row, but only
+                # write it once so we don't churn on every skipped pair.
+                if not run.error_message:
+                    run.error_message = f"Bazı çiftler hata nedeniyle atlandı: {err}"
+                continue
 
             llm_result = payload
             sub_a = submission_map[pk[0]]
@@ -1363,7 +1389,7 @@ def _positive_int(value, default: int) -> int:
         parsed = int(value)
     except (TypeError, ValueError):
         parsed = default
-    return max(1000, parsed)
+    return max(1, parsed)
 
 
 def _truncate_for_full_ai(text: str, max_chars: int) -> tuple[str, bool]:

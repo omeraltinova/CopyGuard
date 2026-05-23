@@ -263,7 +263,11 @@ export default function Home() {
   const excludedSubmissionsCount = submissionsList.length - includedSubmissionsCount;
   useEffect(() => {
     const el = selectAllRef.current;
-    if (!el || !submissionBulkMode) return;
+    if (!el) return;
+    if (!submissionBulkMode) {
+      el.indeterminate = false;
+      return;
+    }
     el.indeterminate =
       selectedSubmissionIds.size > 0 && selectedSubmissionIds.size < submissionsList.length;
   }, [selectedSubmissionIds, submissionsList.length, submissionBulkMode]);

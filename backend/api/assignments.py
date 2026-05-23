@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.ai.llm_client import llm_config_from_settings
+from backend.api._analysis_state import has_active_analysis as _has_active_analysis
 from backend.api.cleanup import delete_assignment_tree
 from backend.api.schemas import AnalysisRequest, AssignmentUpdate
 from backend.api.serializers import (
@@ -443,6 +444,15 @@ async def reset_assignment_analysis(
     if assignment is None:
         raise HTTPException(
             status_code=404, detail={"error": "Ödev bulunamadı.", "code": "assignment_not_found"}
+        )
+
+    if assignment.status == "analyzing" or await _has_active_analysis(session, assignment_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Analiz çalışırken sıfırlama yapılamaz. Önce 'Durdur' butonuna basın.",
+                "code": "analysis_in_progress",
+            },
         )
 
     submission_ids = (
@@ -865,16 +875,6 @@ async def _llm_pair_counts_by_run(session: AsyncSession, run_ids: list[str]) -> 
         .group_by(SimilarityPair.run_id)
     )
     return {str(run_id): int(count) for run_id, count in rows if run_id is not None}
-
-
-async def _has_active_analysis(session: AsyncSession, assignment_id: str) -> bool:
-    count = await session.scalar(
-        select(func.count(AnalysisRun.id)).where(
-            AnalysisRun.assignment_id == assignment_id,
-            AnalysisRun.status.in_(["queued", "running"]),
-        )
-    )
-    return bool(count)
 
 
 async def _run_for_compare(
